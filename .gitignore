@@ -1,0 +1,11 @@
+target/
+.bloop/
+.metals/
+.bsp/
+.idea/
+*.iml
+.vscode/
+*.log
+spark-warehouse/
+metastore_db/
+derby.log

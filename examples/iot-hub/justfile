@@ -1,0 +1,80 @@
+# iot-hub tasks. Tests run on Sparky's in-memory Kafka (no Docker; the plain set's "Before Sparky"
+# lines switch to Kafka in testcontainers). Sparky comes from the repository's
+# sources (../..); SPARKY=published uses the artifact in ~/.m2.
+
+# sbt is often installed in ~/.local/bin, which non-interactive shells may not have on PATH
+export PATH := env("HOME") / ".local/bin" + ":" + env("PATH")
+
+# Sparky profiles for run-test-allprofiles (`stock` = plain Spark + Delta, no Sparky)
+all_profiles := "stock singleNodeConfig planRewrites patchedEngine"
+
+# list recipes
+default:
+    @just --list
+
+# both test sets (packages plain and sparkytestkit), each in a JVM of its own
+test:
+    sbt test </dev/null
+
+# the plain set (package plain) on SparkyIotHubSuite (Sparky profile, in-memory Kafka)
+test-plain:
+    sbt testPlain </dev/null
+
+# the plain set on OriginalIotHubSuite: as written without Sparky (plain Spark, Kafka in Docker)
+test-original:
+    IOT_HUB_SUITE=original sbt testPlain </dev/null
+
+# the sparkytestkit set: tests on sparky-testkit's helpers (default profile planRewrites)
+test-testkit:
+    sbt testTestkit </dev/null
+
+# testkit tests with a profile: stock, singleNodeConfig, planRewrites, patchedEngine
+test-profile profile:
+    SPARKY_PROFILE={{profile}} sbt testTestkit </dev/null
+
+# tests matching a pattern in both test sets, e.g. `just test-only '*LateReadingSpec'`
+test-only pattern:
+    sbt "testOnly {{pattern}}" </dev/null
+
+# run the job (configured via KAFKA_BOOTSTRAP_SERVERS, IOT_HUB_BASE_PATH, IOT_HUB_CHECKPOINT, ... env vars)
+run:
+    sbt run </dev/null
+
+clean:
+    sbt clean </dev/null
+
+# testkit tests once per profile; logs in target/test-profiles/<profile>.log, summary table at the end
+run-test-allprofiles profiles=all_profiles:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    logdir=target/test-profiles
+    mkdir -p "$logdir"
+    rows=()
+    failed=0
+
+    for profile in {{profiles}}; do
+      log="$logdir/$profile.log"
+      echo "=== $profile (log: $log)"
+      start=$(date +%s)
+      SPARKY_PROFILE=$profile sbt testTestkit </dev/null 2>&1 | tee "$log"
+      status=${PIPESTATUS[0]}
+      wall=$(( $(date +%s) - start ))
+
+      plain=$(sed 's/\x1b\[[0-9;]*m//g' "$log")   # strip ANSI colours
+      # "Tests: succeeded 28, failed 0, canceled 0, ..." -> "28/0"
+      counts=$(grep -o 'Tests: succeeded [0-9]*, failed [0-9]*' <<<"$plain" | tail -1 |
+        sed -E 's/Tests: succeeded ([0-9]+), failed ([0-9]+)/\1\/\2/')
+      # "Run completed in 1 minute, 23 seconds." -> "1m 23s"
+      testtime=$(grep -o 'Run completed in [^.]*' <<<"$plain" | tail -1 |
+        sed -E 's/Run completed in //; s/ hours?/h/; s/ minutes?/m/; s/ milliseconds?/ms/; s/ seconds?/s/; s/,//g')
+
+      result=ok
+      if (( status != 0 )); then result="FAILED (exit $status)"; failed=1; fi
+      rows+=("| $profile | ${counts:--} | ${testtime:--} | $((wall / 60))m $((wall % 60))s | $result |")
+    done
+
+    echo
+    echo "| profile | tests passed/failed | sbt test time | wall time | result |"
+    echo "|---|---|---|---|---|"
+    printf '%s\n' "${rows[@]}"
+    exit $failed

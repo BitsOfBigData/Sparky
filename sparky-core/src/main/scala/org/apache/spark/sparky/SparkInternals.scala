@@ -1,0 +1,14 @@
+package org.apache.spark.sparky
+
+import org.apache.spark.SparkContext
+
+/** Access to `private[spark]` members needed by sparky. Kept minimal on purpose. */
+object SparkInternals {
+
+  /** Blocks until every event posted so far has reached the listeners. */
+  def waitForListenerBus(sc: SparkContext, timeoutMillis: Long = 10000L): Unit =
+    sc.listenerBus.waitUntilEmpty(timeoutMillis)
+
+  /** The running SparkContext of this JVM, if any. */
+  def activeContext: Option[SparkContext] = SparkContext.getActive
+}

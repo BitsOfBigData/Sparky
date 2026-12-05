@@ -1,0 +1,90 @@
+# Sparky
+
+Fast Apache Spark + Delta Lake for tests, at the depth you choose. Successor of micro-spark and
+nano-spark (one code base, one API).
+
+| | |
+|---|---|
+| Spark | 4.2.0 (Scala 2.13.18) |
+| Delta Lake | 4.4.1 |
+| Build | sbt 1.13, JDK 21 for forked tests/runs |
+
+## Usage
+
+```scala
+import com.bitsofbigdata.sparky.{SparkyComponents, SparkyProfiles, SparkySession}
+
+val spark = SparkySession.builder()
+  .profile(SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE))
+  .config("spark.sql.session.timeZone", "UTC")
+  .getOrCreate()
+```
+
+Java: the same calls (`SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE)`).
+
+**In existing tests** that is the whole change: where the tests build their session, replace
+`SparkSession.builder().master(...)` with `SparkySession.builder().profile(...)` and add
+`sparky-delta-lake` as a test dependency. Specs, base classes and helpers stay as they are
+([`examples/iot-hub`, package `plain`](examples/iot-hub/src/test/scala/com/bitsofbigdata/sparky/iothub/plain)). `sparky-testkit` is optional: independent helpers (DataFrame
+and job assertions, isolation of a shared session, fresh paths, Delta helpers, a shared session
+switchable with `-Dsparky.profile`) to pick from, no base class ([docs](https://sparky.bitsofbigdata.com/docs/modules/)).
+
+## Profiles
+
+Each level contains the previous one.
+
+| profile | what it changes | guarantee |
+|---|---|---|
+| `singleNodeConfig` | Spark settings only, for tiny data on one node (CI): no UI, `local[1]`, 1 shuffle partition, no AQE, interpreted expressions, fork-free local FS | stock Spark semantics |
+| `planRewrites` | + plan rules: `SingleStageRule` turns 1-partition shuffles into a narrow coalesce (one stage, one task) | same results as stock (conformance corpus) |
+| `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
+| *(roadmap)* native engine | own engine with a Java-Streams-like API, not a SparkSession | |
+
+Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`). Two parts of
+`singleNodeConfig` are code, not settings: `TypedArrayFix` (Spark 4.2 bug with interpreted
+deserializers) and the fork-free local file system; drop them with `profile.without("codegen", "local-fs")`.
+
+Code that builds its own session (`SparkSession.builder().getOrCreate()`): put `sparky-core` on the
+classpath and pass the profile as JVM options; `sbt "sparkyCore/run --profile planRewrites --format gradle"`
+prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the extensions do nothing.
+
+## Modules
+
+| module | published | |
+|---|---|---|
+| `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
+| `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
+| `sparky-libs/kafka` | yes | `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
+| `sparky-testkit` | yes | optional helpers, any test framework: `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths`, `DeltaTesting`, `SparkyTestSession`; Java: `testkit.junit` (`SparkyAssertions`, `SparkyDelta`, `SparkyIsolation`); `-Dsparky.storage=local\|s3` |
+| `examples/*` | no | own sbt builds, not part of the main build |
+
+## Build and test
+
+```bash
+sbt test                                         # all modules, local storage
+sbt publishM2                                    # into ~/.m2 for other local projects
+```
+
+## Examples
+
+`examples/` holds realistic projects that try Sparky out, each with its own sbt build that uses
+Sparky from this repository's sources (the main build does not know about them):
+
+- [`examples/iot-hub`](examples/iot-hub/README.md): Kafka → Delta Lake streaming job, 28
+  integration tests on Sparky's in-memory Kafka (no Docker), in two sets, by package: `plain` (the project's own
+  setup, two lines switched to Sparky) and `sparkytestkit` (on sparky-testkit's helpers) (`cd examples/iot-hub && just test`, `just run-test-allprofiles`).
+- [`examples/iot-analytics`](examples/iot-analytics/README.md): Kafka → per-meter stats (Spark
+  state) → Kafka; its tests run Spark's own `format("kafka")` on Sparky's in-memory Kafka, a broker
+  per test, suites in parallel, no Docker (`cd examples/iot-analytics && just test`).
+
+## Docs
+
+User docs: https://sparky.bitsofbigdata.com/docs/
+
+## License
+
+[Functional Source License 1.1, Apache 2.0 future license](LICENSE.md) (`FSL-1.1-ALv2`): use it,
+change it, and use it commercially, except in a product that competes with Sparky; each release
+becomes Apache 2.0 two years after it is published. Reservation of rights for AI training:
+[NOTICE](NOTICE). Pull requests are not accepted: [CONTRIBUTING.md](CONTRIBUTING.md).
+

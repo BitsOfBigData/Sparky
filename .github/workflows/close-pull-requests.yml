@@ -1,0 +1,20 @@
+# The GitHub mirror does not accept pull requests (CONTRIBUTING.md): close each one with a comment.
+# pull_request_target runs with the base repository's token; it checks out no code from the PR.
+name: Close pull requests
+on:
+  pull_request_target:
+    types: [opened, reopened]
+permissions:
+  pull-requests: write
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr close "$PR" --repo "$REPO" --comment "$MESSAGE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          MESSAGE: >-
+            Thank you! This repository is a read-only mirror and does not accept pull requests
+            (see CONTRIBUTING.md). Bug reports are welcome as issues.

@@ -1,0 +1,25 @@
+# iot-analytics tasks. Tests use Sparky's in-memory Kafka (no Docker); the "Before Sparky" lines in
+# AnalyticsSuite.scala switch them to Kafka in testcontainers. Sparky comes from the repository's
+# sources (../..); SPARKY=published uses the artifact in ~/.m2.
+
+# sbt is often installed in ~/.local/bin, which non-interactive shells may not have on PATH
+export PATH := env("HOME") / ".local/bin" + ":" + env("PATH")
+
+# list recipes
+default:
+    @just --list
+
+# all tests (suites run at the same time, each test on its own in-memory broker)
+test:
+    sbt test </dev/null
+
+# tests matching a pattern, e.g. `just test-only '*StatsSpec'`
+test-only pattern:
+    sbt "testOnly {{pattern}}" </dev/null
+
+# run the job (configured via KAFKA_BOOTSTRAP_SERVERS, IOT_ANALYTICS_CHECKPOINT, ... env vars)
+run:
+    sbt run </dev/null
+
+clean:
+    sbt clean </dev/null
