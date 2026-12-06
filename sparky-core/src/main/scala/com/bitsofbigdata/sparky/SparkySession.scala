@@ -42,8 +42,23 @@ object SparkySession {
 
     def appName(name: String): Builder = { appName = name; this }
 
+    /**
+     * Kept as given, like any [[config]], so `SparkSession.builder()` -> `SparkySession.builder()`
+     * is the whole change. The profile's one-partition settings stay, so `local[*]` only adds
+     * task slots (useful for tests that run at the same time); the profile's own default is `local[1]`.
+     */
+    def master(master: String): Builder = config("spark.master", master)
+
     /** Applied after the profile, so it wins (`spark.sql.extensions` lists are concatenated). */
     def config(key: String, value: String): Builder = { extraConfigs = SparkConfGroups.merge(extraConfigs, Map(key -> value)); this }
+
+    def config(key: String, value: Long): Builder = config(key, value.toString)
+
+    def config(key: String, value: Double): Builder = config(key, value.toString)
+
+    def config(key: String, value: Boolean): Builder = config(key, value.toString)
+
+    def config(conf: SparkConf): Builder = config(conf.getAll.toMap)
 
     def config(settings: Map[String, String]): Builder = { extraConfigs = SparkConfGroups.merge(extraConfigs, settings); this }
 

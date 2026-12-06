@@ -24,6 +24,21 @@ public final class JavaApiUsage {
             .getOrCreate();
     }
 
+    /**
+     * A typical stock builder with only the class name changed: the one-line adoption the website
+     * promises. Not called by the tests; it only has to compile.
+     */
+    public static org.apache.spark.sql.SparkSession dropIn() {
+        return SparkySession.builder()
+            .master("local[*]")
+            .appName("tests")
+            .config("spark.sql.shuffle.partitions", 4)
+            .config("spark.sql.ansi.enabled", true)
+            .config("spark.memory.fraction", 0.5)
+            .config(new org.apache.spark.SparkConf().set("spark.ui.enabled", "false"))
+            .getOrCreate();
+    }
+
     public static ProfileLevel level() {
         return ProfileLevel.fromName(SparkyProfiles.planRewrites().name());
     }

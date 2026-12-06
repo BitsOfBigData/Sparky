@@ -7,7 +7,7 @@ import scala.collection.mutable.ArrayBuffer
 
 import com.fasterxml.jackson.databind.JsonNode
 import org.apache.spark.sql.{DataFrame, Row, SparkSession}
-import org.scalatest.{LoneElement, ParallelTestExecution}
+import org.scalatest.{Args, LoneElement, ParallelTestExecution, Status}
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
@@ -95,6 +95,10 @@ trait IotHubSuite extends AnyFunSuite with LoneElement with ParallelTestExecutio
   override def at(minutes: Int): Instant = impl.at(minutes)
   override def newHub(): TestHub = impl.newHub()
   override def ts(json: JsonNode, field: String): Instant = impl.ts(json, field)
+
+  /** `IOT_HUB_PARALLEL=false`: no distributor, so `ParallelTestExecution` runs the suite's tests one at a time. */
+  override def run(testName: Option[String], args: Args): Status =
+    super.run(testName, if (IotHubSuite.parallel) args else args.copy(distributor = None))
 }
 
 object IotHubSuite {
@@ -105,6 +109,9 @@ object IotHubSuite {
   def nextHub(): Int = hubs.incrementAndGet()
 
   val Variable = "IOT_HUB_SUITE"
+
+  /** `IOT_HUB_PARALLEL=false` (read by build.sbt too) runs the tests one at a time. */
+  val parallel: Boolean = !sys.env.get("IOT_HUB_PARALLEL").contains("false")
 
   lazy val selected: String = sys.env.getOrElse(Variable, "sparky").trim.toLowerCase
 

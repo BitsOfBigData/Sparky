@@ -16,7 +16,7 @@ import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.serialization.{ByteArraySerializer, StringDeserializer}
 import org.apache.spark.sql.{DataFrame, Row, SparkSession}
 import org.apache.spark.sql.streaming.Trigger
-import org.scalatest.{BeforeAndAfterEach, ParallelTestExecution}
+import org.scalatest.{Args, BeforeAndAfterEach, ParallelTestExecution, Status}
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
@@ -58,6 +58,10 @@ trait IotHubSuite extends AnyFunSuite with BeforeAndAfterEach with ParallelTestE
   override protected def afterEach(): Unit =
     try super.afterEach()
     finally snapshot.restore()
+
+  /** `IOT_HUB_PARALLEL=false` (read by build.sbt too): no distributor, so the suite's tests run one at a time. */
+  override def run(testName: Option[String], args: Args): Status =
+    super.run(testName, if (sys.env.get("IOT_HUB_PARALLEL").contains("false")) args.copy(distributor = None) else args)
 
   private val mapper = new ObjectMapper()
 

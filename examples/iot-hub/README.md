@@ -97,6 +97,12 @@ changed):
 | testkit, planRewrites | 77 s | 40 s |
 | testkit, patchedEngine | 36 s | 14.5 s |
 
+2026-12-06, Apple M4 Mac mini (10 cores, 16 GB), plain set (sequential → concurrent):
+`SparkyIotHubSuite` 17 s → 10 s, `OriginalIotHubSuite` 4 min 2 s → 3 min 14 s (Kafka image already
+pulled). Before 2026-12-06 `IOT_HUB_PARALLEL=false` still ran the tests of a suite in parallel
+(`ParallelTestExecution`); the suite traits now drop ScalaTest's distributor when it is set. The
+2026-11-28 sequential numbers above were measured before the tests ran concurrently at all.
+
 `singleNodeConfig` and `planRewrites` run Spark with `local[1]`: concurrent tests share one task
 slot. `patchedEngine` runs most jobs inline on the test's own thread, so it scales best.
 
@@ -145,7 +151,7 @@ leaves it off the test classpath (`SparkyExtensions.InMemoryKafka needs the modu
   ```
 
   In `SparkyIotHubSuite` the session is built in `TestSpark`; the change was the marked lines
-  (`SparkySession.builder().profile(SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE))`
+  (`SparkySession.builder().profile(SparkyProfiles.patchedEngine(SparkyComponents.DELTA_LAKE))`
   instead of `SparkSession.builder().master("local[*]")`) plus the `sparky-delta-lake` test
   dependency. Kafka was switched the same way (`sparky-kafka` test dependency), with marked lines:
   - `newHub`: the broker address, `SparkyExtensions.InMemoryKafka.newBroker().bootstrapServers`

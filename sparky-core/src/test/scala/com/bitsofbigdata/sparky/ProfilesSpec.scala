@@ -54,6 +54,18 @@ class ProfilesSpec extends AnyFunSuite {
     assert(merged == Map("spark.sql.extensions" -> "a,b,c", "k" -> "2"))
   }
 
+  test("the builder takes a stock builder's calls: swapping the class name is the whole change") {
+    // compiles like SparkSession.builder()...; getOrCreate is left out (one SparkContext per JVM)
+    val builder: SparkySession.Builder = SparkySession.builder()
+      .master("local[*]")
+      .appName("tests")
+      .config("spark.sql.shuffle.partitions", 4)
+      .config("spark.sql.ansi.enabled", true)
+      .config("spark.memory.fraction", 0.5)
+      .config(new org.apache.spark.SparkConf().set("spark.ui.enabled", "false"))
+    assert(builder != null)
+  }
+
   test("the Java API compiles and builds the same profiles") {
     assert(JavaApiUsage.planRewritesProfile() == SparkyProfiles.planRewrites())
     assert(JavaApiUsage.withoutCodegen().groupNames == SparkyProfiles.singleNodeConfig().without("codegen").groupNames)

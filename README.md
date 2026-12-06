@@ -1,6 +1,6 @@
 # Sparky
 
-Fast Apache Spark + Delta Lake for tests, at the depth you choose. Successor of micro-spark and
+Testing tools for Apache Spark and Delta Lake: fast tests you can trust, at the depth you choose. Successor of micro-spark and
 nano-spark (one code base, one API).
 
 | | |
@@ -22,9 +22,11 @@ val spark = SparkySession.builder()
 
 Java: the same calls (`SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE)`).
 
-**In existing tests** that is the whole change: where the tests build their session, replace
-`SparkSession.builder().master(...)` with `SparkySession.builder().profile(...)` and add
-`sparky-delta-lake` as a test dependency. Specs, base classes and helpers stay as they are
+**In existing tests** the smallest change is renaming the builder: `SparkSession.builder()` becomes
+`SparkySession.builder()`, the rest of the chain (master, settings) stays, and the default profile
+`planRewrites` gives the same results as plain Spark. Add `sparky-core` (with Delta Lake:
+`sparky-delta-lake` and the `DELTA_LAKE` component) as a test dependency. Specs, base classes and
+helpers stay as they are
 ([`examples/iot-hub`, package `plain`](examples/iot-hub/src/test/scala/com/bitsofbigdata/sparky/iothub/plain)). `sparky-testkit` is optional: independent helpers (DataFrame
 and job assertions, isolation of a shared session, fresh paths, Delta helpers, a shared session
 switchable with `-Dsparky.profile`) to pick from, no base class ([docs](https://sparky.bitsofbigdata.com/docs/modules/)).
@@ -70,9 +72,9 @@ sbt publishM2                                    # into ~/.m2 for other local pr
 `examples/` holds realistic projects that try Sparky out, each with its own sbt build that uses
 Sparky from this repository's sources (the main build does not know about them):
 
-- [`examples/iot-hub`](examples/iot-hub/README.md): Kafka → Delta Lake streaming job, 28
+- [`examples/iot-hub`](examples/iot-hub/README.md): Kafka → Delta Lake streaming job, 30
   integration tests on Sparky's in-memory Kafka (no Docker), in two sets, by package: `plain` (the project's own
-  setup, two lines switched to Sparky) and `sparkytestkit` (on sparky-testkit's helpers) (`cd examples/iot-hub && just test`, `just run-test-allprofiles`).
+  setup, its session and Kafka lines switched to Sparky) and `sparkytestkit` (on sparky-testkit's helpers) (`cd examples/iot-hub && just test`, `just run-test-allprofiles`).
 - [`examples/iot-analytics`](examples/iot-analytics/README.md): Kafka → per-meter stats (Spark
   state) → Kafka; its tests run Spark's own `format("kafka")` on Sparky's in-memory Kafka, a broker
   per test, suites in parallel, no Docker (`cd examples/iot-analytics && just test`).
