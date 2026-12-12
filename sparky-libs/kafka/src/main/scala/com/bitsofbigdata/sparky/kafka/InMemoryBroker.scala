@@ -14,7 +14,7 @@ import org.apache.kafka.common.errors.{InvalidPartitionsException, InvalidTopicE
 import org.apache.kafka.common.header.Header
 import org.apache.kafka.common.header.internals.RecordHeaders
 import org.apache.kafka.common.record.TimestampType
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer, Deserializer, Serializer}
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer, Deserializer, Serializer, StringDeserializer}
 import org.apache.kafka.common.utils.Utils
 
 /** A transaction of a transactional producer: its records become visible to read_committed consumers on commit. */
@@ -65,10 +65,14 @@ private[kafka] final class PartitionLog(timestampType: TimestampType) {
     e
   }
 
-  /** Entries from `offset` on (index lookup: offsets are contiguous from `logStart`). */
+  /** Entries from `offset` on (O(1) indexed lookup: offsets are contiguous from `logStart`). */
   def from(offset: Long): Iterator[Entry] = {
-    val i = (math.max(offset, logStart) - logStart).toInt
-    entries.iterator.drop(i)
+    if (offset >= end) Iterator.empty
+    else {
+      val clamped = math.max(offset, logStart)
+      val i = (clamped - logStart).toInt
+      entries.iterator.slice(i, entries.size)
+    }
   }
 }
 
@@ -122,6 +126,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   def createTopic(name: String, partitions: Int): Unit = createTopic(name, partitions, java.util.Collections.emptyMap[String, String]())
 
   def createTopic(name: String, partitions: Int, configs: java.util.Map[String, String]): Unit = synchronized {
+    checkOpen()
     val topicSettings = TopicSettings.parse(configs.asScala.toMap)
     topicsByName.get(name) match {
       case Some(t) if t.partitions.size == partitions => ()
@@ -146,6 +151,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   }
 
   def deleteTopic(name: String): Unit = synchronized {
+    checkOpen()
     if (topicsByName.remove(name).isDefined) {
       groups.values.foreach(g => g.offsets.filterInPlace((tp, _) => tp.topic != name))
       metadataVersion += 1
@@ -153,7 +159,10 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
     }
   }
 
-  def topics(): java.util.Set[String] = synchronized(new java.util.TreeSet[String](topicsByName.keySet.asJava))
+  def topics(): java.util.Set[String] = synchronized {
+    checkOpen()
+    new java.util.TreeSet[String](topicsByName.keySet.asJava)
+  }
 
   def topicNames: Set[String] = synchronized(topicsByName.keySet.toSet)
 
@@ -180,6 +189,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   }
 
   def partitionInfos(topic: String): java.util.List[PartitionInfo] = synchronized {
+    checkOpen()
     topicsByName.get(topic) match {
       case Some(t) => t.partitions.indices.map(p => new PartitionInfo(topic, p, node, Array(node), Array(node))).asJava
       case None    => java.util.Collections.emptyList()
@@ -213,7 +223,9 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
       case None                => roundRobin(n)
     }
     val tp = new TopicPartition(topicName, p)
-    val e = t.partitions(p).append(timestamp, key, value, headers, txn, control = false)
+    val keyCopy = if (key == null) null else key.clone()
+    val valueCopy = if (value == null) null else value.clone()
+    val e = t.partitions(p).append(timestamp, keyCopy, valueCopy, headers, txn, control = false)
     val stored = e.timestamp
     if (txn != null) txn.partitions += tp
     notifyAll()
@@ -225,6 +237,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
 
   /** Registers a transactional producer; an older producer with the same id is fenced, its open transaction aborted. */
   def initTransactions(transactionalId: String): Int = synchronized {
+    checkOpen()
     val (epoch, open) = transactions.getOrElse(transactionalId, (-1, None))
     open.foreach(endTransaction(_, commit = false))
     transactions(transactionalId) = (epoch + 1, None)
@@ -232,6 +245,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   }
 
   def checkEpoch(transactionalId: String, epoch: Int): Unit = synchronized {
+    checkOpen()
     if (!transactions.get(transactionalId).exists(_._1 == epoch))
       throw new ProducerFencedException(
         s"There is a newer producer with the same transactional.id '$transactionalId' which fences the current one.")
@@ -244,6 +258,11 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
     txn
   }
 
+  def addOffsetsToTransaction(transactionalId: String, epoch: Int, txn: Txn, groupId: String, offsets: Map[TopicPartition, OffsetAndMetadata]): Unit = synchronized {
+    checkEpoch(transactionalId, epoch)
+    txn.offsets.getOrElseUpdate(groupId, mutable.Map.empty) ++= offsets
+  }
+
   def endTransaction(transactionalId: String, epoch: Int, txn: Txn, commit: Boolean): Unit = synchronized {
     checkEpoch(transactionalId, epoch)
     endTransaction(txn, commit)
@@ -254,7 +273,10 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   private def endTransaction(txn: Txn, commit: Boolean): Unit = {
     txn.state = if (commit) Txn.Committed else Txn.Aborted
     txn.partitions.foreach { tp =>
-      topicsByName.get(tp.topic).foreach(_.partitions(tp.partition).append(System.currentTimeMillis(), null, null, Array.empty, txn, control = true))
+      topicsByName.get(tp.topic).foreach { t =>
+        if (tp.partition >= 0 && tp.partition < t.partitions.size)
+          t.partitions(tp.partition).append(System.currentTimeMillis(), null, null, Array.empty, txn, control = true)
+      }
     }
     if (commit) txn.offsets.foreach { case (g, offsets) => group(g).offsets ++= offsets }
     notifyAll()
@@ -265,21 +287,28 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   def group(id: String): Group = synchronized(groups.getOrElseUpdate(id, new Group(id)))
 
   def commit(groupId: String, offsets: Map[TopicPartition, OffsetAndMetadata]): Unit = synchronized {
+    checkOpen()
     group(groupId).offsets ++= offsets
   }
 
   def committed(groupId: String, tp: TopicPartition): Option[OffsetAndMetadata] = synchronized {
+    checkOpen()
     groups.get(groupId).flatMap(_.offsets.get(tp))
   }
 
   def committedOffsets(groupId: String): java.util.Map[TopicPartition, OffsetAndMetadata] = synchronized {
+    checkOpen()
     new java.util.HashMap[TopicPartition, OffsetAndMetadata](groups.get(groupId).map(_.offsets.toMap).getOrElse(Map.empty).asJava)
   }
 
-  def groupIds: Set[String] = synchronized(groups.keySet.toSet)
+  def groupIds: Set[String] = synchronized {
+    checkOpen()
+    groups.keySet.toSet
+  }
 
   /** Joins or updates a member's subscription; a change starts a new generation. */
   def join(groupId: String, memberId: String, topics: Set[String]): Unit = synchronized {
+    checkOpen()
     val g = group(groupId)
     if (!g.members.get(memberId).contains(topics)) {
       g.members(memberId) = topics
@@ -289,6 +318,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   }
 
   def leave(groupId: String, memberId: String): Unit = synchronized {
+    checkOpen()
     groups.get(groupId).foreach { g =>
       if (g.members.remove(memberId).isDefined) {
         g.generation += 1
@@ -358,13 +388,44 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
 
   def createAdmin(): Admin = { checkOpen(); InMemoryAdmin(this) }
 
+  def createAdmin(configs: java.util.Map[String, AnyRef]): Admin = {
+    checkAddress(configs.asScala.toMap)
+    InMemoryAdmin(this)
+  }
+
+  def createAdmin(properties: java.util.Properties): Admin = createAdmin(Configs.of(properties))
+
+  private val directRoundRobin = mutable.Map.empty[String, Int]
+  private def nextDirectRoundRobin(topic: String)(n: Int): Int = synchronized {
+    val i = directRoundRobin.getOrElse(topic, -1) + 1
+    directRoundRobin(topic) = i
+    i % n
+  }
+
+  private def utf8(s: String): Array[Byte] = if (s == null) null else s.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+
+  def send(topic: String, value: String): RecordMetadata =
+    send(topic, null, value)
+
+  def send(topic: String, key: String, value: String): RecordMetadata =
+    append(topic, None, utf8(key), utf8(value), System.currentTimeMillis(), Array.empty, null, nextDirectRoundRobin(topic))
+
+  def send(topic: String, key: String, value: String, timestamp: Long): RecordMetadata =
+    append(topic, None, utf8(key), utf8(value), timestamp, Array.empty, null, nextDirectRoundRobin(topic))
+
+  def send(topic: String, partition: Int, key: String, value: String, timestamp: Long): RecordMetadata =
+    append(topic, Some(partition), utf8(key), utf8(value), timestamp, Array.empty, null, nextDirectRoundRobin(topic))
+
+  def sendBytes(topic: String, key: Array[Byte], value: Array[Byte]): RecordMetadata =
+    append(topic, None, key, value, System.currentTimeMillis(), Array.empty, null, nextDirectRoundRobin(topic))
+
   /** Client settings naming another broker are a mistake: the client would not reach this one. */
   private def checkAddress(configs: Map[String, AnyRef]): Unit = {
     checkOpen()
     Brokers.addressIn(configs).foreach { address =>
       if (!(Brokers.resolve(address) eq this)) throw new org.apache.kafka.common.config.ConfigException(
         s"sparky-kafka: bootstrap.servers=$address is not this broker ($bootstrapServers); " +
-          "SparkyExtensions.InMemoryKafka.createProducer/createConsumer(settings) picks the broker by bootstrap.servers")
+          "SparkyExtensions.InMemoryKafka.createProducer/createConsumer/createAdmin(settings) picks the broker by bootstrap.servers")
     }
   }
 
@@ -379,6 +440,20 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
         log.entries.iterator.takeWhile(_.offset < log.lastStable).filter(_.visible(IsolationLevel.READ_COMMITTED))
           .map(e => InMemoryBroker.toRecord(topic, p, e, keyDeserializer, valueDeserializer))
       }.asJava
+    }
+
+  def readStrings(topic: String): java.util.List[String] =
+    synchronized {
+      checkOpen()
+      if (!topicsByName.contains(topic)) java.util.Collections.emptyList[String]()
+      else readRecords(topic).asScala.map(_.value()).asJava
+    }
+
+  def readRecords(topic: String): java.util.List[ConsumerRecord[String, String]] =
+    synchronized {
+      checkOpen()
+      if (!topicsByName.contains(topic)) java.util.Collections.emptyList[ConsumerRecord[String, String]]()
+      else records(topic, new StringDeserializer, new StringDeserializer)
     }
 
   def reset(): Unit = synchronized {
@@ -411,9 +486,11 @@ private[kafka] object InMemoryBroker {
 
   def toRecord[K, V](topic: String, partition: Int, e: Entry, kd: Deserializer[K], vd: Deserializer[V]): ConsumerRecord[K, V] = {
     val headers = new RecordHeaders(e.headers)
+    val keyBytes = if (e.key == null) null else e.key.clone()
+    val valBytes = if (e.value == null) null else e.value.clone()
     new ConsumerRecord[K, V](topic, partition, e.offset, e.timestamp, e.timestampType,
       if (e.key == null) -1 else e.key.length, if (e.value == null) -1 else e.value.length,
-      kd.deserialize(topic, headers, e.key), vd.deserialize(topic, headers, e.value), headers, java.util.Optional.empty[Integer]())
+      kd.deserialize(topic, headers, keyBytes), vd.deserialize(topic, headers, valBytes), headers, java.util.Optional.empty[Integer]())
   }
 }
 
@@ -512,7 +589,7 @@ private[kafka] object Settings {
   def invalid(key: String, value: String, expected: String): ConfigException =
     new ConfigException(s"sparky-kafka: invalid value '$value' for $key, expected $expected")
 
-  def boolean(key: String, v: String): Boolean = v.trim.toLowerCase match {
+  def boolean(key: String, v: String): Boolean = v.trim.toLowerCase(java.util.Locale.ROOT) match {
     case "true"  => true
     case "false" => false
     case _       => throw invalid(key, v, "true or false")

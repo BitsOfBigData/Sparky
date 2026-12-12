@@ -23,9 +23,17 @@ object DeltaTesting {
     path
   }
 
+  /** Appends `df` to an existing Delta table at `path`. */
+  def appendDelta(df: DataFrame, path: String): Unit =
+    df.write.format("delta").mode("append").save(path)
+
   /** Creates an empty Delta table with the given schema (DDL) and returns the path. */
-  def emptyDeltaTable(spark: SparkSession, ddl: String, path: String = TestPaths.newPath("delta")): String =
-    writeDelta(spark.createDataFrame(spark.sparkContext.emptyRDD[Row], StructType.fromDDL(ddl)), path)
+  def emptyDeltaTable(
+      spark: SparkSession,
+      ddl: String,
+      path: String = TestPaths.newPath("delta"),
+      partitionBy: Seq[String] = Nil): String =
+    writeDelta(spark.createDataFrame(spark.sparkContext.emptyRDD[Row], StructType.fromDDL(ddl)), path, partitionBy)
 
   def readDelta(spark: SparkSession, path: String): DataFrame = spark.read.format("delta").load(path)
 

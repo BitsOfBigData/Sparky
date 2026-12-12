@@ -28,7 +28,9 @@ class FastRawLocalFileSystem extends RawLocalFileSystem {
 
   override def setPermission(p: Path, permission: FsPermission): Unit =
     if (permission.getStickyBit) super.setPermission(p, permission) // not expressible with PosixFilePermission
-    else Files.setPosixFilePermissions(nio(p), PosixFilePermissions.fromString(permission.toString.take(9)))
+    else
+      try Files.setPosixFilePermissions(nio(p), PosixFilePermissions.fromString(permission.toString.take(9)))
+      catch { case _: UnsupportedOperationException => super.setPermission(p, permission) }
 
   override def getFileLinkStatus(f: Path): FileStatus = {
     val target = readLink(f)

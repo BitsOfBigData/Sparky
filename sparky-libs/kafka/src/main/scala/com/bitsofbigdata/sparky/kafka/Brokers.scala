@@ -15,7 +15,7 @@ private[kafka] object Brokers {
 
   private val byAddress = new ConcurrentHashMap[String, InMemoryBroker]()
 
-  private def normalize(address: String): String = address.trim.toLowerCase
+  private def normalize(address: String): String = address.trim.toLowerCase(java.util.Locale.ROOT)
 
   def register(broker: InMemoryBroker): Unit = byAddress.put(normalize(broker.bootstrapServers), broker)
 

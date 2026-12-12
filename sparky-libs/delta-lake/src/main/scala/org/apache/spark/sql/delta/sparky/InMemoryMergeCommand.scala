@@ -1,11 +1,9 @@
 package org.apache.spark.sql.delta.sparky
 
-import java.net.URI
 import java.util.concurrent.TimeUnit
 
 import scala.collection.mutable
 
-import org.apache.hadoop.fs.Path
 import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.catalog.CatalogTable
@@ -66,41 +64,46 @@ case class InMemoryMergeCommand(
     schemaEvolutionEnabled)
 
   override def run(spark: SparkSession): Seq[Row] = {
-    val snapshot = targetDeltaLog.update(catalogTableOpt = catalogTable)
-    val unsupported = InMemoryMergeCommand.unsupportedReason(spark, this, snapshot)
-    InMemoryRewrite.lastFallbackReason = unsupported
-    val supported = unsupported.isEmpty
-    if (supported) {
-      metrics("executionTimeMs").set(0)
-      metrics("scanTimeMs").set(0)
-      metrics("rewriteTimeMs").set(0)
-      runMerge(spark)
-    } else {
-      InMemoryMergeCommand.fallbacks.incrementAndGet()
-      delta.run(spark)
-    }
+    metrics("executionTimeMs").set(0)
+    metrics("scanTimeMs").set(0)
+    metrics("rewriteTimeMs").set(0)
+    runMerge(spark)
   }
 
   override protected def runMerge(spark: SparkSession): Seq[Row] = {
+    var fallbackReason: Option[String] = None
     val ran = recordDeltaOperation(targetDeltaLog, "delta.dml.merge") {
       val startTime = System.nanoTime()
       val committed = targetDeltaLog.withNewTransaction(catalogTable) { txn =>
-        val state = DriverTableState.of(txn.snapshot).getOrElse(
-          throw new IllegalStateException(s"nano MERGE: no driver-side state for version ${txn.snapshot.version}"))
-        if (InMemoryTxn.alreadyExecuted(spark, state)) false
-        else {
-          if (target.schema.size != txn.metadata.schema.size) {
-            throw DeltaErrors.schemaChangedSinceAnalysis(atAnalysis = target.schema, latestSchema = txn.metadata.schema)
+        val unsupported = InMemoryMergeCommand.unsupportedReason(spark, this, txn.snapshot)
+        InMemoryRewrite.lastFallbackReason = unsupported
+        if (unsupported.isDefined) {
+          fallbackReason = unsupported
+          false
+        } else {
+          val state = DriverTableState.of(txn.snapshot).getOrElse(
+            throw new IllegalStateException(s"sparky MERGE: no driver-side state for version ${txn.snapshot.version}"))
+          if (InMemoryTxn.alreadyExecuted(spark, state)) false
+          else {
+            val targetCols = target.schema.fields.map(f => (f.name, f.dataType)).toSeq
+            val latestCols = txn.metadata.schema.fields.map(f => (f.name, f.dataType)).toSeq
+            if (targetCols != latestCols) {
+              throw DeltaErrors.schemaChangedSinceAnalysis(atAnalysis = target.schema, latestSchema = txn.metadata.schema)
+            }
+            txn.readWholeTable()
+            performedSecondSourceScan = false
+            InMemoryMergeCommand.runs.incrementAndGet()
+            commit(spark, txn, mergeInMemory(spark, txn, state), startTime)
+            true
           }
-          txn.readWholeTable()
-          performedSecondSourceScan = false
-          InMemoryMergeCommand.runs.incrementAndGet()
-          commit(spark, txn, mergeInMemory(spark, txn, state), startTime)
-          true
         }
       }
       if (committed) classic(spark).sharedState.cacheManager.recacheByPlan(classic(spark), target)
       committed
+    }
+    if (fallbackReason.isDefined) {
+      InMemoryMergeCommand.fallbacks.incrementAndGet()
+      return delta.run(spark)
     }
     sendDriverMetrics(spark, metrics)
     if (!ran) Seq.empty
@@ -120,14 +123,14 @@ case class InMemoryMergeCommand(
     val index = new DriverStateFileIndex(spark, targetFileIndex.path, state, Nil)
     val targetPlan = buildTargetPlanWithIndex(spark, index, Nil)
     val targetAttrs = targetPlan.output
-    val targetDF = Dataset.ofRows(classic(spark), targetPlan).select((targetAttrs.map(a => col(a.name)) :+ col("_metadata.file_path")): _*)
+    val targetDF = Dataset.ofRows(classic(spark), targetPlan).select((targetAttrs.map(a => InMemoryRewrite.quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
     val targetRows = targetDF.queryExecution.executedPlan.executeCollect()
     val sourceAttrs = source.output
     val sourceRows = Dataset.ofRows(classic(spark), source).queryExecution.executedPlan.executeCollect()
     metrics("numSourceRows").set(sourceRows.length.toLong)
 
     val n = targetAttrs.size
-    val fileOfRow: Array[String] = targetRows.map(r => filePathKey(r.getUTF8String(n).toString))
+    val fileOfRow: Array[String] = targetRows.map(r => InMemoryRewrite.uriFileKey(r.getUTF8String(n).toString))
     val tRows: Array[InternalRow] = targetRows.map { r =>
       val values = new Array[Any](n)
       var i = 0
@@ -155,6 +158,8 @@ case class InMemoryMergeCommand(
     if (targetKeys.nonEmpty) {
       val tKey = InterpretedUnsafeProjection.createProjection(targetKeys.map(k => BindReferences.bindReference(k, targetAttrs)))
       val sKey = InterpretedUnsafeProjection.createProjection(sourceKeys.map(k => BindReferences.bindReference(k, sourceAttrs)))
+      tKey.initialize(0)
+      sKey.initialize(0)
       val byKey = mutable.HashMap.empty[UnsafeRow, mutable.ArrayBuffer[Int]]
       tRows.indices.foreach { t =>
         val k = tKey(tRows(t))
@@ -179,13 +184,22 @@ case class InMemoryMergeCommand(
       throw DeltaErrors.multipleSourceRowMatchingTargetRowInMergeException(spark)
     }
     val matchedConditions = matchedClauses.map(c => predicate(c.condition))
+    val bySourceConditions = notMatchedBySourceClauses.map(c => predicate(c.condition))
     val anyMatchedClauseApplies: (Int, Int) => Boolean = (t, s) => {
       val row = joined(tRows(t), sourceRows(s))
       matchedConditions.exists(_(row))
     }
+    val anyBySourceClauseApplies: Int => Boolean = t => {
+      val row = joined(tRows(t), nullSource)
+      bySourceConditions.exists(_(row))
+    }
     val touchedFiles: Set[String] =
       if (insertOnly) Set.empty
-      else if (notMatchedBySourceClauses.nonEmpty) fileOfRow.toSet
+      else if (notMatchedBySourceClauses.nonEmpty)
+        tRows.indices.filter { t =>
+          if (matches(t).nonEmpty) matches(t).exists(s => anyMatchedClauseApplies(t, s))
+          else anyBySourceClauseApplies(t)
+        }.map(fileOfRow).toSet
       else if (isMatchedOnly) tRows.indices.filter(t => matches(t).exists(s => anyMatchedClauseApplies(t, s))).map(fileOfRow).toSet
       else tRows.indices.filter(t => matches(t).nonEmpty).map(fileOfRow).toSet
     metrics("scanTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - scanStart))
@@ -226,18 +240,23 @@ case class InMemoryMergeCommand(
     }
 
     // ---- write rewritten + inserted rows, remove touched files
-    val removedAdds = state.files.filter(f => touchedFiles.contains(filePathKey(index.absolutePath(f.path).toString)))
+    val removedAdds = state.files.filter(f => touchedFiles.contains(InMemoryRewrite.fileKey(index.absolutePath(f.path))))
+    if (removedAdds.size != touchedFiles.size) {
+      throw new IllegalStateException(
+        s"sparky MERGE: touched ${touchedFiles.size} file(s) but matched ${removedAdds.size} AddFile(s) in table state")
+    }
     val removed = removedAdds.map(_.removeWithTimestamp(System.currentTimeMillis(), dataChange = true))
     val added =
       if (out.isEmpty) Nil
       else writeFiles(spark, txn, Dataset.ofRows(classic(spark), LocalRelation(targetAttrs.map(_.asInstanceOf[Attribute]), out.toSeq)))
     val (removedBytes, removedPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(removedAdds)
     val (addedBytes, addedPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(added)
+    val (_, afterSkippingPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(state.files)
     metrics("numTargetFilesBeforeSkipping") += state.numOfFiles
     metrics("numTargetBytesBeforeSkipping") += state.sizeInBytes
     metrics("numTargetFilesAfterSkipping") += state.numOfFiles
     metrics("numTargetBytesAfterSkipping") += state.sizeInBytes
-    metrics("numTargetPartitionsAfterSkipping") += state.files.map(_.partitionValues).distinct.size
+    metrics("numTargetPartitionsAfterSkipping") += afterSkippingPartitions
     metrics("numTargetFilesRemoved") += removed.size
     metrics("numTargetBytesRemoved") += removedBytes
     metrics("numTargetPartitionsRemovedFrom") += removedPartitions
@@ -248,9 +267,6 @@ case class InMemoryMergeCommand(
     metrics("rewriteTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rewriteStart))
     added ++ removed
   }
-
-  /** `_metadata.file_path` and `AddFile` paths in one comparable form (the path part). */
-  private def filePathKey(p: String): String = new Path(new URI(p)).toUri.getPath
 
   /** Projection of an UPDATE/INSERT clause's resolved actions (one expression per target column). */
   private def projection(clause: DeltaMergeIntoClause, attrs: Seq[Attribute]): Option[InternalRow => InternalRow] =
@@ -278,9 +294,11 @@ case class InMemoryMergeCommand(
     val keys = mutable.ArrayBuffer.empty[(Expression, Expression)]
     val rest = mutable.ArrayBuffer.empty[Expression]
     splitConjunctivePredicates(condition).foreach {
-      case EqualTo(l, r) if hashable(l) && l.dataType == r.dataType && l.references.nonEmpty && r.references.nonEmpty &&
+      case EqualTo(l, r) if hashable(l) && l.dataType == r.dataType && l.deterministic && r.deterministic &&
+          l.references.nonEmpty && r.references.nonEmpty &&
           l.references.subsetOf(t) && r.references.subsetOf(s) => keys += (l -> r)
-      case EqualTo(l, r) if hashable(l) && l.dataType == r.dataType && l.references.nonEmpty && r.references.nonEmpty &&
+      case EqualTo(l, r) if hashable(l) && l.dataType == r.dataType && l.deterministic && r.deterministic &&
+          l.references.nonEmpty && r.references.nonEmpty &&
           l.references.subsetOf(s) && r.references.subsetOf(t) => keys += (r -> l)
       case other => rest += other
     }

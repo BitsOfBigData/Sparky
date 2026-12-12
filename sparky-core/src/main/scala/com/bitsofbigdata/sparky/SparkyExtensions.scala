@@ -39,11 +39,11 @@ object SparkyExtensions {
 
   /** `patchedEngine` needs an [[InlineSparkContext]]; JVM options alone cannot provide one. */
   private def checkContext(session: SparkSession): Unit = {
-    val profile = session.sparkContext.getConf.getOption(SparkyConf.Profile)
-    if (profile.contains(ProfileLevel.PATCHED_ENGINE.profileName()) && !session.sparkContext.isInstanceOf[InlineSparkContext]) {
+    val inlineRequested = session.sparkContext.getConf.getOption(SparkyConf.InlineEnabled).exists(_.equalsIgnoreCase("true"))
+    if (inlineRequested && !session.sparkContext.isInstanceOf[InlineSparkContext]) {
       throw new IllegalStateException(
-        "sparky: profile patchedEngine needs its own SparkContext; create the session with " +
-          "SparkySession.builder() (JVM options can activate singleNodeConfig and planRewrites only)")
+        "sparky: inline execution (patchedEngine) needs its own SparkContext; create the session with " +
+          "SparkySession.builder() (JVM options can activate singleNodeConfig and planRewrites only, or drop the `inline` group)")
     }
   }
 }

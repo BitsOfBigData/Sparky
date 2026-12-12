@@ -7,7 +7,7 @@ import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.catalyst.catalog.CatalogTable
 import org.apache.spark.sql.catalyst.expressions.{Attribute, AttributeReference, BindReferences, Expression, InterpretedMutableProjection}
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
-import org.apache.spark.sql.delta.{DeltaLog, DeltaOperations, RowTracking}
+import org.apache.spark.sql.delta.{DeltaLog, DeltaOperations, DeltaTableUtils, RowTracking}
 import org.apache.spark.sql.delta.actions.AddFile
 import org.apache.spark.sql.delta.commands.{DeltaCommand, UpdateCommand}
 import org.apache.spark.sql.delta.commands.MergeIntoCommandBase.totalBytesAndDistinctPartitionValues
@@ -55,62 +55,75 @@ case class InMemoryUpdateCommand(
 
   override def run(spark: SparkSession): Seq[Row] = {
     val deltaLog = tahoeFileIndex.deltaLog
-    val snapshot = deltaLog.update(catalogTableOpt = catalogTable)
-    val reason = InMemoryRewrite.unsupportedReason(spark, snapshot, condition.toSeq ++ updateExpressions)
-    InMemoryRewrite.lastFallbackReason = reason
-    if (reason.isDefined) {
-      InMemoryRewrite.fallbacks.incrementAndGet()
-      return UpdateCommand(tahoeFileIndex, catalogTable, target, updateExpressions, condition).run(spark)
-    }
+    var fallbackReason: Option[String] = None
     val ran = recordDeltaOperation(deltaLog, "delta.dml.update") {
       val ran = deltaLog.withNewTransaction(catalogTable) { txn =>
-        DeltaLog.assertRemovable(txn.snapshot)
-        val state = DriverTableState.of(txn.snapshot).getOrElse(
-          throw new IllegalStateException(s"nano UPDATE: no driver-side state for version ${txn.snapshot.version}"))
-        val skip = InMemoryTxn.alreadyExecuted(spark, state)
-        if (!skip) {
-          InMemoryRewrite.runs.incrementAndGet()
-          val startTime = System.nanoTime()
-          val scan = InMemoryRewrite.scan(spark, target, tahoeFileIndex.path, state, state.files)
-          val attrs = target.output
-          val matches = InMemoryRewrite.predicate(condition, attrs)
-          val matching = scan.rows.indices.filter(i => matches(scan.rows(i)))
-          val touched = matching.map(scan.files).toSet
-          metrics("scanTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))
+        val reason = InMemoryRewrite.unsupportedReason(spark, txn.snapshot, condition.toSeq ++ updateExpressions)
+        InMemoryRewrite.lastFallbackReason = reason
+        if (reason.isDefined) {
+          fallbackReason = reason
+          false
+        } else {
+          DeltaLog.assertRemovable(txn.snapshot)
+          val state = DriverTableState.of(txn.snapshot).getOrElse(
+            throw new IllegalStateException(s"sparky UPDATE: no driver-side state for version ${txn.snapshot.version}"))
+          val skip = InMemoryTxn.alreadyExecuted(spark, state)
+          if (!skip) {
+            txn.readWholeTable()
+            InMemoryRewrite.runs.incrementAndGet()
+            val startTime = System.nanoTime()
+            val index = new DriverStateFileIndex(spark, tahoeFileIndex.path, state, Nil)
+            val candidates = condition match {
+              case None => state.files
+              case Some(cond) =>
+                val (metadataPredicates, _) = DeltaTableUtils.splitMetadataAndDataPredicates(cond, txn.metadata.partitionColumns, spark)
+                index.matchingFiles(metadataPredicates, Nil)
+            }
+            val scan = InMemoryRewrite.scan(spark, target, tahoeFileIndex.path, state, candidates)
+            val attrs = target.output
+            val matches = InMemoryRewrite.predicate(condition, attrs)
+            val matching = scan.rows.indices.filter(i => matches(scan.rows(i)))
+            val touched = matching.map(scan.files).toSet
+            metrics("scanTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))
 
-          val rewriteStart = System.nanoTime()
-          val update = new InterpretedMutableProjection(updateExpressions.map(BindReferences.bindReference(_, attrs)))
-          update.initialize(0)
-          val matchingSet = matching.toSet
-          val out = scan.rows.indices.filter(i => touched.contains(scan.files(i))).map { i =>
-            if (matchingSet.contains(i)) update(scan.rows(i)).copy() else scan.rows(i)
+            val rewriteStart = System.nanoTime()
+            val update = new InterpretedMutableProjection(updateExpressions.map(BindReferences.bindReference(_, attrs)))
+            update.initialize(0)
+            val matchingSet = matching.toSet
+            val out = scan.rows.indices.filter(i => touched.contains(scan.files(i))).map { i =>
+              if (matchingSet.contains(i)) update(scan.rows(i)).copy() else scan.rows(i)
+            }
+            val added = InMemoryRewrite.write(spark, txn, attrs, out)
+            val removedAdds = scan.filesFor(touched)
+            val removed = removedAdds.map(_.removeWithTimestamp(System.currentTimeMillis(), dataChange = true))
+
+            metrics("numUpdatedRows").set(matching.size.toLong)
+            metrics("numTouchedRows").set(out.size.toLong)
+            metrics("numCopiedRows").set((out.size - matching.size).toLong)
+            metrics("numAddedFiles").set(added.count(_.isInstanceOf[AddFile]).toLong)
+            metrics("numAddedBytes").set(totalBytesAndDistinctPartitionValues(added)._1)
+            metrics("numRemovedFiles").set(removed.size.toLong)
+            metrics("numRemovedBytes").set(totalBytesAndDistinctPartitionValues(removedAdds)._1)
+            metrics("rewriteTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rewriteStart))
+            metrics("executionTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))
+            txn.registerSQLMetrics(spark, metrics)
+
+            val finalActions = createSetTransaction(spark, deltaLog).toSeq ++ added ++ removed
+            val operation = DeltaOperations.Update(condition)
+            InMemoryTxn.validateNumRecords(spark, finalActions, "UPDATE", _ == _)
+            txn.commitIfNeeded(actions = finalActions, op = operation,
+              tags = RowTracking.addPreservedRowTrackingTagIfNotSet(txn.snapshot))
           }
-          val added = InMemoryRewrite.write(spark, txn, attrs, out)
-          val removedAdds = scan.filesFor(touched)
-          val removed = removedAdds.map(_.removeWithTimestamp(System.currentTimeMillis(), dataChange = true))
-
-          metrics("numUpdatedRows").set(matching.size.toLong)
-          metrics("numTouchedRows").set(out.size.toLong)
-          metrics("numCopiedRows").set((out.size - matching.size).toLong)
-          metrics("numAddedFiles").set(added.count(_.isInstanceOf[AddFile]).toLong)
-          metrics("numAddedBytes").set(totalBytesAndDistinctPartitionValues(added)._1)
-          metrics("numRemovedFiles").set(removed.size.toLong)
-          metrics("numRemovedBytes").set(totalBytesAndDistinctPartitionValues(removedAdds)._1)
-          metrics("rewriteTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - rewriteStart))
-          metrics("executionTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))
-          txn.registerSQLMetrics(spark, metrics)
-
-          val finalActions = createSetTransaction(spark, deltaLog).toSeq ++ added ++ removed
-          val operation = DeltaOperations.Update(condition)
-          InMemoryTxn.validateNumRecords(spark, finalActions, "UPDATE", _ == _)
-          txn.commitIfNeeded(actions = finalActions, op = operation,
-            tags = RowTracking.addPreservedRowTrackingTagIfNotSet(txn.snapshot))
+          sendDriverMetrics(spark, metrics)
+          !skip
         }
-        sendDriverMetrics(spark, metrics)
-        !skip
       }
       if (ran) InMemoryRewrite.classic(spark).sharedState.cacheManager.recacheByPlan(InMemoryRewrite.classic(spark), target)
       ran
+    }
+    if (fallbackReason.isDefined) {
+      InMemoryRewrite.fallbacks.incrementAndGet()
+      return UpdateCommand(tahoeFileIndex, catalogTable, target, updateExpressions, condition).run(spark)
     }
     if (ran) Seq(Row(metrics("numUpdatedRows").value)) else Seq.empty
   }

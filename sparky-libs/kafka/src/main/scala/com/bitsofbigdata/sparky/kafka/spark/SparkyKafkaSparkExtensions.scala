@@ -16,7 +16,7 @@ class SparkyKafkaSparkExtensions extends SparkSessionExtensionsProvider {
 
 object SparkyKafkaSparkExtensions {
 
-  private def loader: ClassLoader = Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
+  private def loader: ClassLoader = getClass.getClassLoader
 
   lazy val connectorPresent: Boolean =
     try { Class.forName("org.apache.spark.sql.kafka010.KafkaSourceProvider", false, loader); true }
@@ -24,6 +24,6 @@ object SparkyKafkaSparkExtensions {
 
   /** By name, so this class loads without the connector. */
   lazy val rule: Rule[LogicalPlan] =
-    Class.forName("org.apache.spark.sql.kafka010.sparky.InMemoryKafkaRule$", true, getClass.getClassLoader)
+    Class.forName("org.apache.spark.sql.kafka010.sparky.InMemoryKafkaRule$", true, loader)
       .getField("MODULE$").get(null).asInstanceOf[Rule[LogicalPlan]]
 }

@@ -3,6 +3,7 @@ package com.bitsofbigdata.sparky.kafka
 import scala.jdk.CollectionConverters._
 
 import com.bitsofbigdata.sparky.{KafkaBroker, SparkyKafka}
+import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.producer.Producer
 
@@ -36,6 +37,11 @@ final class SparkyKafkaSupport extends InMemoryBroker(SparkyKafkaSupport.Default
   override def createConsumer[K, V](configs: java.util.Map[String, AnyRef]): Consumer[K, V] = target(configs) match {
     case me if me eq this => super.createConsumer[K, V](configs)
     case other            => other.createConsumer[K, V](configs)
+  }
+
+  override def createAdmin(configs: java.util.Map[String, AnyRef]): Admin = target(configs) match {
+    case me if me eq this => super.createAdmin(configs)
+    case other            => other.createAdmin(configs)
   }
 
   override def close(): Unit =

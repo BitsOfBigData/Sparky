@@ -9,6 +9,7 @@ import scala.jdk.CollectionConverters._
 
 import org.apache.kafka.clients.consumer._
 import org.apache.kafka.common.{IsolationLevel, Metric, MetricName, PartitionInfo, TopicPartition, Uuid}
+import org.apache.kafka.common.config.ConfigException
 import org.apache.kafka.common.errors.{InterruptException, InvalidGroupIdException, WakeupException}
 import org.apache.kafka.common.serialization.Deserializer
 
@@ -29,14 +30,25 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   private val groupId: Option[String] = Configs.string(configs, "group.id")
   private val clientId: String = Configs.string(configs, "client.id").getOrElse(broker.nextClientId("consumer"))
-  private val resetPolicy: String = Configs.string(configs, "auto.offset.reset").getOrElse("latest").toLowerCase
+  private val resetPolicy: String = {
+    val v = Configs.string(configs, "auto.offset.reset").getOrElse("latest").toLowerCase(java.util.Locale.ROOT)
+    if (!Set("latest", "earliest", "none").contains(v))
+      throw new ConfigException(s"auto.offset.reset: '$v' is not supported (latest, earliest, none)")
+    v
+  }
   private val autoCommit: Boolean =
-    groupId.isDefined && Configs.string(configs, "enable.auto.commit").forall(_.toBoolean)
-  private val isolation: IsolationLevel =
-    if (Configs.string(configs, "isolation.level").exists(_.equalsIgnoreCase("read_committed"))) IsolationLevel.READ_COMMITTED
-    else IsolationLevel.READ_UNCOMMITTED
-  private val maxPollRecords: Int = Configs.string(configs, "max.poll.records").map(_.toInt).getOrElse(500)
-  require(Set("latest", "earliest", "none").contains(resetPolicy), s"auto.offset.reset: '$resetPolicy' is not supported (latest, earliest, none)")
+    groupId.isDefined && Configs.string(configs, "enable.auto.commit").forall(v => Settings.boolean("enable.auto.commit", v))
+  private val isolation: IsolationLevel = Configs.string(configs, "isolation.level").map(_.toLowerCase(java.util.Locale.ROOT)) match {
+    case None | Some("read_uncommitted") => IsolationLevel.READ_UNCOMMITTED
+    case Some("read_committed")          => IsolationLevel.READ_COMMITTED
+    case Some(other) =>
+      throw new ConfigException(s"isolation.level: '$other' is not supported (read_uncommitted, read_committed)")
+  }
+  private val maxPollRecords: Int = Configs.string(configs, "max.poll.records").map { v =>
+    val n = Settings.int("max.poll.records", v)
+    if (n <= 0) throw new ConfigException(s"max.poll.records must be positive, got $n")
+    n
+  }.getOrElse(500)
 
   import InMemoryConsumer._
 
@@ -74,6 +86,7 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def subscribe(topics: java.util.Collection[String], callback: ConsumerRebalanceListener): Unit = broker.synchronized {
     ensureOpen()
+    if (callback == null) throw new IllegalArgumentException("RebalanceListener cannot be null")
     if (topics.isEmpty) unsubscribe()
     else {
       requireGroup()
@@ -86,6 +99,7 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def subscribe(pattern: Pattern, callback: ConsumerRebalanceListener): Unit = broker.synchronized {
     ensureOpen()
+    if (callback == null) throw new IllegalArgumentException("RebalanceListener cannot be null")
     requireGroup()
     checkNotAssigned()
     sub = Matching(pattern)
@@ -117,55 +131,71 @@ private[kafka] final class InMemoryConsumer[K, V](
     case _           => ()
   }
 
-  override def unsubscribe(): Unit = broker.synchronized {
-    ensureOpen()
-    leaveGroup()
-    sub = NoSubscription
-    assigned = Set.empty
-    positions.clear()
-    pausedPartitions.clear()
+  override def unsubscribe(): Unit = {
+    val (toRevoke, cb) = broker.synchronized {
+      ensureOpen()
+      val r = detachFromGroup()
+      sub = NoSubscription
+      assigned = Set.empty
+      positions.clear()
+      pausedPartitions.clear()
+      r
+    }
+    if (toRevoke.nonEmpty) cb.onPartitionsRevoked(toRevoke.asJava)
   }
 
-  private def leaveGroup(): Unit = if (memberId.nonEmpty) {
-    if (assigned.nonEmpty) {
-      maybeAutoCommit()
-      listener.onPartitionsRevoked(assigned.asJava)
+  /** Commits and removes this member from the broker group; returns revoked partitions + listener to invoke outside the lock. */
+  private def detachFromGroup(): (Set[TopicPartition], ConsumerRebalanceListener) =
+    if (memberId.isEmpty) (Set.empty, NoRebalanceListener)
+    else {
+      val prevAssigned = assigned
+      val cb = listener
+      try {
+        if (prevAssigned.nonEmpty) maybeAutoCommit()
+      } finally {
+        try broker.leave(groupId.get, memberId)
+        catch { case _: IllegalStateException => () } // broker already closed
+        memberId = ""
+        generation = -1
+        joinedTopics = Set.empty
+      }
+      (prevAssigned, cb)
     }
-    broker.leave(groupId.get, memberId)
-    memberId = ""
-    generation = -1
-    joinedTopics = Set.empty
-  }
 
   /** Joins the group with the current subscription and takes the assignment of the current generation. */
-  private def rebalanceIfNeeded(): Unit = sub match {
-    case Topics(_) | Matching(_) =>
-      val group = groupId.get
-      val topics = sub match {
-        case Topics(names) => names
-        case Matching(p)   => if (joinedMetadata == broker.metadataVersion) joinedTopics else broker.topicNames.filter(p.matcher(_).matches)
-        case _             => Set.empty[String]
+  private def rebalanceIfNeeded(): Unit = {
+    val callbacks: Option[(Set[TopicPartition], Set[TopicPartition], ConsumerRebalanceListener)] = broker.synchronized {
+      sub match {
+        case Topics(_) | Matching(_) =>
+          val group = groupId.get
+          val topics = sub match {
+            case Topics(names) => names
+            case Matching(p)   => if (joinedMetadata == broker.metadataVersion) joinedTopics else broker.topicNames.filter(p.matcher(_).matches)
+            case _             => Set.empty[String]
+          }
+          joinedMetadata = broker.metadataVersion
+          if (memberId.isEmpty) memberId = broker.nextMemberId(clientId)
+          broker.join(group, memberId, topics)
+          joinedTopics = topics
+          val g = broker.group(group)
+          val newAssignment = broker.assignment(group, memberId)
+          if (g.generation != generation || newAssignment != assigned) {
+            val revoked = assigned -- newAssignment
+            if (revoked.nonEmpty) maybeAutoCommit()
+            val added = newAssignment -- assigned
+            assigned = newAssignment
+            positions.filterInPlace((tp, _) => assigned.contains(tp))
+            pausedPartitions.filterInPlace(assigned.contains)
+            generation = g.generation
+            Some((revoked, added, listener))
+          } else None
+        case _ => None
       }
-      joinedMetadata = broker.metadataVersion
-      if (memberId.isEmpty) memberId = broker.nextMemberId(clientId)
-      broker.join(group, memberId, topics)
-      joinedTopics = topics
-      val g = broker.group(group)
-      val newAssignment = broker.assignment(group, memberId)
-      if (g.generation != generation || newAssignment != assigned) {
-        val revoked = assigned -- newAssignment
-        if (revoked.nonEmpty) {
-          maybeAutoCommit()
-          listener.onPartitionsRevoked(revoked.asJava)
-        }
-        val added = newAssignment -- assigned
-        assigned = newAssignment
-        positions.filterInPlace((tp, _) => assigned.contains(tp))
-        pausedPartitions.filterInPlace(assigned.contains)
-        generation = g.generation
-        listener.onPartitionsAssigned(added.asJava)
-      }
-    case _ => ()
+    }
+    callbacks.foreach { case (revoked, added, cb) =>
+      if (revoked.nonEmpty) cb.onPartitionsRevoked(revoked.asJava)
+      cb.onPartitionsAssigned(added.asJava)
+    }
   }
 
   // ---------------------------------------------------------------- positions
@@ -173,18 +203,30 @@ private[kafka] final class InMemoryConsumer[K, V](
   /** The position of `tp`: as set, else the group's committed offset, else `auto.offset.reset`. */
   private def positionOf(tp: TopicPartition): Long = {
     val log = broker.log(tp)
+    val maxValid = log.endFor(isolation)
+    def handleOutOfRange(p: Long): Long = {
+      if (resetPolicy == "none")
+        throw new OffsetOutOfRangeException(
+          s"Offset $p of $tp is out of range (valid: [${log.logStart}, $maxValid])",
+          Map(tp -> java.lang.Long.valueOf(p)).asJava)
+      val r = reset(tp)
+      positions(tp) = r
+      r
+    }
     positions.get(tp) match {
-      case Some(p) if p >= log.logStart => p
-      case Some(p) =>
-        if (resetPolicy == "none")
-          throw new OffsetOutOfRangeException(s"Offset $p of $tp is out of range (log start ${log.logStart})", Map(tp -> java.lang.Long.valueOf(p)).asJava)
-        val r = reset(tp)
-        positions(tp) = r
-        r
+      case Some(p) if p >= log.logStart && p <= maxValid => p
+      case Some(p) => handleOutOfRange(p)
       case None =>
-        val p = groupId.flatMap(broker.committed(_, tp)).map(_.offset).filter(_ >= log.logStart).getOrElse(reset(tp))
-        positions(tp) = p
-        p
+        groupId.flatMap(broker.committed(_, tp)).map(_.offset) match {
+          case Some(p) if p >= log.logStart && p <= maxValid =>
+            positions(tp) = p
+            p
+          case Some(p) => handleOutOfRange(p)
+          case None =>
+            val r = reset(tp)
+            positions(tp) = r
+            r
+        }
     }
   }
 
@@ -204,22 +246,29 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def poll(timeoutMs: Long): ConsumerRecords[K, V] = poll(Duration.ofMillis(timeoutMs))
 
-  override def poll(timeout: Duration): ConsumerRecords[K, V] = broker.synchronized {
-    ensureOpen()
-    if (sub == NoSubscription)
-      throw new IllegalStateException("Consumer is not subscribed to any topics or assigned any partitions")
-    maybeAutoCommit()
-    val deadline = System.nanoTime() + timeout.toNanos
+  override def poll(timeout: Duration): ConsumerRecords[K, V] = {
+    val timeoutMs = math.max(0L, math.min(timeout.toMillis, Long.MaxValue / 2000000L))
+    val deadline = System.nanoTime() + timeoutMs * 1000000L
+    broker.synchronized {
+      ensureOpen()
+      if (sub == NoSubscription)
+        throw new IllegalStateException("Consumer is not subscribed to any topics or assigned any partitions")
+      checkWakeup()
+      maybeAutoCommit()
+    }
     var result: java.util.Map[TopicPartition, java.util.List[ConsumerRecord[K, V]]] = null
     while (result == null) {
-      checkWakeup()
       rebalanceIfNeeded()
-      val fetched = fetch()
-      val remainingMs = (deadline - System.nanoTime()) / 1000000
-      if (!fetched.isEmpty || remainingMs <= 0) result = fetched
-      else
-        try broker.wait(math.min(remainingMs, 100L))
-        catch { case e: InterruptedException => throw new InterruptException(e) }
+      broker.synchronized {
+        ensureOpen()
+        checkWakeup()
+        val fetched = fetch()
+        val remainingMs = (deadline - System.nanoTime()) / 1000000L
+        if (!fetched.isEmpty || remainingMs <= 0) result = fetched
+        else
+          try broker.wait(math.min(remainingMs, 100L))
+          catch { case e: InterruptedException => throw new InterruptException(e) }
+      }
     }
     new ConsumerRecords[K, V](result)
   }
@@ -357,7 +406,10 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def listTopics(timeout: Duration): java.util.Map[String, java.util.List[PartitionInfo]] = listTopics()
 
-  override def paused(): java.util.Set[TopicPartition] = broker.synchronized(pausedPartitions.toSet.asJava)
+  override def paused(): java.util.Set[TopicPartition] = broker.synchronized {
+    ensureOpen()
+    pausedPartitions.toSet.asJava
+  }
 
   override def pause(partitions: java.util.Collection[TopicPartition]): Unit = broker.synchronized {
     ensureOpen()
@@ -366,7 +418,7 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def resume(partitions: java.util.Collection[TopicPartition]): Unit = broker.synchronized {
     ensureOpen()
-    partitions.forEach(tp => pausedPartitions -= tp)
+    partitions.forEach { tp => ensureAssigned(tp); pausedPartitions -= tp }
   }
 
   override def offsetsForTimes(timestampsToSearch: java.util.Map[TopicPartition, java.lang.Long]): java.util.Map[TopicPartition, OffsetAndTimestamp] =
@@ -375,7 +427,8 @@ private[kafka] final class InMemoryConsumer[K, V](
       val m = new java.util.HashMap[TopicPartition, OffsetAndTimestamp]()
       timestampsToSearch.forEach { (tp, ts) =>
         val log = broker.log(tp)
-        val found = log.entries.iterator.filter(e => e.offset < log.endFor(isolation) && e.visible(isolation)).find(_.timestamp >= ts)
+        val end = log.endFor(isolation)
+        val found = log.entries.iterator.takeWhile(_.offset < end).filter(_.visible(isolation)).find(_.timestamp >= ts)
         m.put(tp, found.map(e => new OffsetAndTimestamp(e.offset, e.timestamp)).orNull)
       }
       m
@@ -434,16 +487,22 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def close(): Unit = close(Duration.ZERO)
 
-  override def close(timeout: Duration): Unit = broker.synchronized {
-    if (!closed) {
-      try {
-        maybeAutoCommit()
-        leaveGroup()
-      } finally {
-        closed = true
-        keyDeserializer.close()
-        valueDeserializer.close()
+  override def close(timeout: Duration): Unit = {
+    val revokedOpt: Option[(Set[TopicPartition], ConsumerRebalanceListener)] = broker.synchronized {
+      if (closed) None
+      else {
+        try {
+          val r = detachFromGroup()
+          Some(r)
+        } finally {
+          closed = true
+          keyDeserializer.close()
+          valueDeserializer.close()
+        }
       }
+    }
+    revokedOpt.foreach { case (revoked, cb) =>
+      if (revoked.nonEmpty) cb.onPartitionsRevoked(revoked.asJava)
     }
   }
 }

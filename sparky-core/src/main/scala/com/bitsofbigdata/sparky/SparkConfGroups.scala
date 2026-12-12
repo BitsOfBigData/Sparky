@@ -161,10 +161,10 @@ object SparkConfGroups {
 
   /**
    * The part of the profile a running session can switch with `spark.conf.set`: SQL settings
-   * that are not static. Used to compare stock and nano settings inside one JVM.
+   * that are not static. Used to compare stock and Sparky settings inside one JVM.
    */
   def sessionSettings(groups: Seq[ConfGroup]): Map[String, String] = {
-    StaticSQLConf.CATALOG_IMPLEMENTATION // static keys register when StaticSQLConf initializes
+    val _ = StaticSQLConf.CATALOG_IMPLEMENTATION // static keys register when StaticSQLConf initializes
     settings(groups).filter { case (k, _) => k.startsWith("spark.sql.") && !SQLConf.isStaticConfigKey(k) }
   }
 

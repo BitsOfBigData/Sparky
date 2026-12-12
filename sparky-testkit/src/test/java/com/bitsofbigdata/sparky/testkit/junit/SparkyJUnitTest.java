@@ -111,7 +111,7 @@ class SparkyJUnitTest {
 
         String target = SparkyDelta.emptyDeltaTable(spark, "k STRING, v INT");
         String checkpoint = TestPaths.newPath("checkpoint");
-        SparkyDelta.runAvailableNow(spark.readStream().format("delta").load(path), checkpoint,
+        SparkyStreaming.runAvailableNow(spark.readStream().format("delta").load(path), checkpoint,
                 w -> w.format("delta").option("path", target));
         assertEquals(3, SparkyDelta.readDelta(spark, target).count());
     }

@@ -7,7 +7,7 @@ import scala.jdk.CollectionConverters._
 import org.apache.kafka.clients.admin._
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.common.{IsolationLevel, KafkaFuture, TopicCollection, TopicPartition, TopicPartitionInfo}
-import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
+import org.apache.kafka.common.errors.{InvalidPartitionsException, OffsetOutOfRangeException, UnknownTopicOrPartitionException}
 import org.apache.kafka.common.internals.KafkaFutureImpl
 
 /**
@@ -31,6 +31,10 @@ private[kafka] object InMemoryAdmin {
   private def attempt[T](body: => T): KafkaFuture[T] = try done(body) catch { case e: Exception => failed(e) }
 
   private final class Handler(broker: InMemoryBroker) extends InvocationHandler {
+    @volatile private var closed = false
+
+    private def ensureOpen(): Unit =
+      if (closed) throw new IllegalStateException("This AdminClient has already been closed.")
 
     override def invoke(proxy: AnyRef, method: Method, args: Array[AnyRef]): AnyRef = {
       def arg[T](i: Int): T = args(i).asInstanceOf[T]
@@ -41,15 +45,15 @@ private[kafka] object InMemoryAdmin {
         case _ if method.isDefault =>
           try InvocationHandler.invokeDefault(proxy, method, args: _*)
           catch { case e: InvocationTargetException => throw e.getCause }
-        case "close"                    => null
-        case "metrics"                  => java.util.Collections.emptyMap()
-        case "createTopics"             => createTopics(arg[java.util.Collection[NewTopic]](0))
-        case "deleteTopics"             => deleteTopics(arg[TopicCollection](0))
-        case "listTopics"               => listTopics()
-        case "describeTopics"           => describeTopics(arg[TopicCollection](0))
-        case "listOffsets"              => listOffsets(arg[java.util.Map[TopicPartition, OffsetSpec]](0), arg[ListOffsetsOptions](1))
-        case "deleteRecords"            => deleteRecords(arg[java.util.Map[TopicPartition, RecordsToDelete]](0))
-        case "listConsumerGroupOffsets" => listGroupOffsets(arg[java.util.Map[String, ListConsumerGroupOffsetsSpec]](0))
+        case "close"                    => closed = true; null
+        case "metrics"                  => ensureOpen(); java.util.Collections.emptyMap()
+        case "createTopics"             => ensureOpen(); createTopics(arg[java.util.Collection[NewTopic]](0))
+        case "deleteTopics"             => ensureOpen(); deleteTopics(arg[TopicCollection](0))
+        case "listTopics"               => ensureOpen(); listTopics()
+        case "describeTopics"           => ensureOpen(); describeTopics(arg[TopicCollection](0))
+        case "listOffsets"              => ensureOpen(); listOffsets(arg[java.util.Map[TopicPartition, OffsetSpec]](0), arg[ListOffsetsOptions](1))
+        case "deleteRecords"            => ensureOpen(); deleteRecords(arg[java.util.Map[TopicPartition, RecordsToDelete]](0))
+        case "listConsumerGroupOffsets" => ensureOpen(); listGroupOffsets(arg[java.util.Map[String, ListConsumerGroupOffsetsSpec]](0))
         case other => throw new UnsupportedOperationException(
           s"sparky-kafka: Admin.$other is not supported by the in-memory broker")
       }
@@ -59,8 +63,12 @@ private[kafka] object InMemoryAdmin {
       val futures = newTopics.asScala.map { nt =>
         nt.name -> attempt {
           val configs = Option(nt.configs).map(_.asScala.toMap).getOrElse(Map.empty[String, String])
-          val t = broker.newTopic(nt.name, if (nt.numPartitions > 0) nt.numPartitions else broker.settings.numPartitions,
-            TopicSettings.parse(configs))
+          val partitions = nt.numPartitions()
+          val resolved =
+            if (partitions == 0) throw new InvalidPartitionsException("Number of partitions must be at least 1, got 0")
+            else if (partitions < 0) broker.settings.numPartitions
+            else partitions
+          val t = broker.newTopic(nt.name, resolved, TopicSettings.parse(configs))
           new CreateTopicsResult.TopicMetadataAndConfig(t.id, t.partitions.size, 1, new Config(java.util.Collections.emptyList()))
         }
       }.toMap
@@ -113,15 +121,25 @@ private[kafka] object InMemoryAdmin {
         tp -> attempt(broker.synchronized {
           val log = broker.log(tp)
           val end = log.endFor(isolation)
-          val records = log.entries.iterator.filter(e => e.offset < end && e.visible(isolation)).toSeq
+          def visibleEntries = log.entries.iterator.takeWhile(_.offset < end).filter(_.visible(isolation))
           val (offset, ts) = spec match {
             case _: OffsetSpec.EarliestSpec     => (log.logStart, -1L)
             case _: OffsetSpec.LatestSpec       => (end, -1L)
             case _: OffsetSpec.MaxTimestampSpec =>
-              records.sortBy(e => (-e.timestamp, e.offset)).headOption.map(e => (e.offset, e.timestamp)).getOrElse((-1L, -1L))
+              var bestOffset = -1L
+              var bestTs = Long.MinValue
+              var found = false
+              visibleEntries.foreach { e =>
+                if (!found || e.timestamp > bestTs) {
+                  bestOffset = e.offset
+                  bestTs = e.timestamp
+                  found = true
+                }
+              }
+              if (found) (bestOffset, bestTs) else (-1L, -1L)
             case t: OffsetSpec.TimestampSpec    =>
               val at = SparkyAdminAccess.timestamp(t)
-              records.find(_.timestamp >= at).map(e => (e.offset, e.timestamp)).getOrElse((-1L, -1L))
+              visibleEntries.find(_.timestamp >= at).map(e => (e.offset, e.timestamp)).getOrElse((-1L, -1L))
             case other => throw new UnsupportedOperationException(s"sparky-kafka: OffsetSpec ${other.getClass.getSimpleName} is not supported")
           }
           new ListOffsetsResult.ListOffsetsResultInfo(offset, ts, java.util.Optional.empty[Integer]())
@@ -134,7 +152,12 @@ private[kafka] object InMemoryAdmin {
       val futures = toDelete.asScala.map { case (tp, r) =>
         tp -> attempt(broker.synchronized {
           val log = broker.log(tp)
-          val before = if (r.beforeOffset < 0) log.end else math.min(r.beforeOffset, log.end)
+          val highWater = log.lastStable
+          if (r.beforeOffset > highWater) {
+            throw new OffsetOutOfRangeException(
+              s"Requested offset ${r.beforeOffset} for $tp exceeds high watermark $highWater")
+          }
+          val before = if (r.beforeOffset < 0) highWater else r.beforeOffset
           if (before > log.logStart) {
             log.entries.filterInPlace(_.offset >= before)
             log.logStart = before

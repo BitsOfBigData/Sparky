@@ -28,14 +28,20 @@ private[kafka] final class InMemoryProducer[K, V](
 
   private val transactionalId = Configs.string(configs, "transactional.id")
   Seq("partitioner.class", "interceptor.classes").foreach { k =>
-    if (Configs.string(configs, k).isDefined)
+    val present = configs.get(k).exists {
+      case null => false
+      case c: java.util.Collection[_] => !c.isEmpty
+      case s: String => s.trim.nonEmpty
+      case _ => true
+    }
+    if (present)
       throw new UnsupportedOperationException(s"sparky-kafka: producer setting $k is not supported by the in-memory broker")
   }
 
-  private val roundRobin = mutable.Map.empty[Int, Int]
-  private def nextRoundRobin(n: Int): Int = synchronized {
-    val i = roundRobin.getOrElse(n, -1) + 1
-    roundRobin(n) = i
+  private val roundRobin = mutable.Map.empty[String, Int]
+  private def nextRoundRobin(topic: String)(n: Int): Int = synchronized {
+    val i = roundRobin.getOrElse(topic, -1) + 1
+    roundRobin(topic) = i
     i % n
   }
 
@@ -62,6 +68,7 @@ private[kafka] final class InMemoryProducer[K, V](
 
   override def initTransactions(): Unit = synchronized {
     val id = transactional("initTransactions")
+    if (epoch >= 0) throw new IllegalStateException("Cannot call initTransactions() more than once on the same producer")
     epoch = broker.initTransactions(id)
     txn = null
   }
@@ -79,7 +86,7 @@ private[kafka] final class InMemoryProducer[K, V](
   override def sendOffsetsToTransaction(offsets: java.util.Map[TopicPartition, OffsetAndMetadata], groupMetadata: ConsumerGroupMetadata): Unit =
     synchronized {
       val t = inTransaction("sendOffsetsToTransaction")
-      t.offsets.getOrElseUpdate(groupMetadata.groupId(), mutable.Map.empty) ++= offsets.asScala
+      broker.addOffsetsToTransaction(transactionalId.get, epoch, t, groupMetadata.groupId(), offsets.asScala.toMap)
     }
 
   override def commitTransaction(): Unit = synchronized {
@@ -96,24 +103,30 @@ private[kafka] final class InMemoryProducer[K, V](
 
   override def send(record: ProducerRecord[K, V]): Future[RecordMetadata] = send(record, null)
 
-  override def send(record: ProducerRecord[K, V], callback: Callback): Future[RecordMetadata] = synchronized {
-    ensureOpen()
-    val currentTxn = if (transactionalId.isDefined) inTransaction("send") else null
-    val headers = record.headers()
-    val key = keySerializer.serialize(record.topic(), headers, record.key())
-    val value = valueSerializer.serialize(record.topic(), headers, record.value())
-    val timestamp: Long = Option(record.timestamp()).map(_.longValue).getOrElse(System.currentTimeMillis())
-    val headerArray: Array[Header] = headers.toArray
+  override def send(record: ProducerRecord[K, V], callback: Callback): Future[RecordMetadata] = {
     val result = new CompletableFuture[RecordMetadata]()
-    try {
-      val md = broker.append(record.topic(), Option(record.partition()).map(_.intValue), key, value, timestamp,
-        headerArray, currentTxn, nextRoundRobin)
-      if (callback != null) callback.onCompletion(md, null)
-      result.complete(md)
-    } catch {
-      case e: ApiException =>
-        if (callback != null) callback.onCompletion(null, e)
+    val outcome: Either[ApiException, RecordMetadata] = synchronized {
+      ensureOpen()
+      val currentTxn = if (transactionalId.isDefined) inTransaction("send") else null
+      val headers = record.headers()
+      val key = keySerializer.serialize(record.topic(), headers, record.key())
+      val value = valueSerializer.serialize(record.topic(), headers, record.value())
+      val timestamp: Long = Option(record.timestamp()).map(_.longValue).getOrElse(System.currentTimeMillis())
+      val headerArray: Array[Header] = headers.toArray
+      try {
+        Right(broker.append(record.topic(), Option(record.partition()).map(_.intValue), key, value, timestamp,
+          headerArray, currentTxn, nextRoundRobin(record.topic())))
+      } catch {
+        case e: ApiException => Left(e)
+      }
+    }
+    outcome match {
+      case Right(md) =>
+        result.complete(md)
+        if (callback != null) callback.onCompletion(md, null)
+      case Left(e) =>
         result.completeExceptionally(e)
+        if (callback != null) callback.onCompletion(null, e)
     }
     result
   }

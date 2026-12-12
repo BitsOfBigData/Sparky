@@ -35,9 +35,19 @@ object SparkyProfiles {
    * A profile from names, e.g. `fromName("planRewrites", "DELTA_LAKE")` (system properties,
    * build files). `components` is comma-separated and may be empty.
    */
-  def fromName(name: String, components: String): Profile =
-    build(ProfileLevel.fromName(name.trim),
-      components.split(',').map(_.trim).filter(_.nonEmpty).map(c => SparkyComponents.valueOf(c.toUpperCase)).toSeq)
+  def fromName(name: String, components: String): Profile = {
+    require(name != null && name.trim.nonEmpty, "sparky: profile name must not be null or empty")
+    val compSeq = Option(components).getOrElse("").split(',').map(_.trim).filter(_.nonEmpty).map { raw =>
+      val upper = raw.toUpperCase(java.util.Locale.ROOT)
+      try SparkyComponents.valueOf(upper)
+      catch {
+        case _: IllegalArgumentException =>
+          val known = SparkyComponents.values().map(_.name()).mkString(", ")
+          throw new IllegalArgumentException(s"sparky: unknown component '$raw' (known: $known)")
+      }
+    }.toSeq
+    build(ProfileLevel.fromName(name.trim), compSeq)
+  }
 
   private def build(level: ProfileLevel, components: Seq[SparkyComponents]): Profile = {
     val distinct = components.distinct

@@ -1,7 +1,8 @@
 package com.bitsofbigdata.sparky
 
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
+import java.lang.ref.WeakReference
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import scala.jdk.CollectionConverters._
 
@@ -35,12 +36,15 @@ final case class JobTrace(jobId: Int, description: String, durationMs: Long, sta
  * that those jobs carry. Work of other threads, such as tests running at the same time on the same
  * SparkContext, is not counted.
  */
-final class JobStats private (sc: SparkContext) extends SparkListener {
+final class JobStats private (scRef: WeakReference[SparkContext]) extends SparkListener {
   private val jobs   = new AtomicLong()
   private val stages = new AtomicLong()
   private val tasks  = new AtomicLong()
   private val multiStage = new AtomicLong()
   private val inline = new AtomicLong()
+
+  private def sc: SparkContext = Option(scRef.get()).getOrElse(
+    throw new IllegalStateException("sparky: SparkContext associated with this JobStats has been garbage-collected"))
 
   private val started = new ConcurrentHashMap[Int, (Long, String, Int)]()
 
@@ -50,12 +54,22 @@ final class JobStats private (sc: SparkContext) extends SparkListener {
     def counts: JobCounts = JobCounts(jobs.get(), stages.get(), tasks.get(), multiStage.get(), inline.get())
   }
   private val scopes = new ConcurrentHashMap[String, Scoped]()
-  private val stageScopes = new ConcurrentHashMap[Int, Seq[Scoped]]()
+  private val stageScopes = new ConcurrentHashMap[Int, java.util.Set[Scoped]]()
+  private val jobStages = new ConcurrentHashMap[Int, (Seq[Int], Seq[Scoped])]()
 
   private def scopesOf(props: java.util.Properties): Seq[Scoped] =
     Option(props).flatMap(p => Option(p.getProperty(JobStats.ScopeProperty))).toSeq
       .flatMap(_.split(',')).flatMap(id => Option(scopes.get(id)))
-  private val traces  = new java.util.concurrent.ConcurrentLinkedQueue[JobTrace]()
+
+  private val traces = new ConcurrentLinkedQueue[JobTrace]()
+  private val traceCount = new AtomicInteger()
+
+  private def recordTrace(trace: JobTrace): Unit = {
+    traces.add(trace)
+    if (traceCount.incrementAndGet() > 1000) {
+      if (traces.poll() != null) traceCount.decrementAndGet()
+    }
+  }
 
   override def onJobStart(e: SparkListenerJobStart): Unit = {
     jobs.incrementAndGet()
@@ -65,7 +79,17 @@ final class JobStats private (sc: SparkContext) extends SparkListener {
       s.jobs.incrementAndGet()
       if (e.stageInfos.size > 1) s.multiStage.incrementAndGet()
     }
-    if (scoped.nonEmpty) e.stageInfos.foreach(si => stageScopes.put(si.stageId, scoped))
+    if (scoped.nonEmpty) {
+      val stageIds = e.stageInfos.map(_.stageId)
+      jobStages.put(e.jobId, (stageIds, scoped))
+      stageIds.foreach { sid =>
+        stageScopes.compute(sid, (_, existing) => {
+          val set = if (existing == null) ConcurrentHashMap.newKeySet[Scoped]() else existing
+          scoped.foreach(set.add)
+          set
+        })
+      }
+    }
     val props = Option(e.properties)
     val desc = props.flatMap(p => Option(p.getProperty("spark.job.description")))
       .orElse(props.flatMap(p => Option(p.getProperty("callSite.short"))))
@@ -73,33 +97,46 @@ final class JobStats private (sc: SparkContext) extends SparkListener {
     started.put(e.jobId, (e.time, desc, e.stageInfos.size))
   }
 
-  override def onJobEnd(e: SparkListenerJobEnd): Unit =
-    Option(started.remove(e.jobId)).foreach { case (t, desc, stageCount) =>
-      traces.add(JobTrace(e.jobId, desc, e.time - t, stageCount))
-      while (traces.size() > 1000) traces.poll()
+  override def onJobEnd(e: SparkListenerJobEnd): Unit = {
+    Option(jobStages.remove(e.jobId)).foreach { case (stageIds, scoped) =>
+      stageIds.foreach { sid =>
+        stageScopes.computeIfPresent(sid, (_, existing) => {
+          scoped.foreach(existing.remove)
+          if (existing.isEmpty) null else existing
+        })
+      }
     }
-  /** Inline jobs (InlineSparkContext) count as one job with one stage and their tasks. */
+    Option(started.remove(e.jobId)).foreach { case (t, desc, stageCount) =>
+      recordTrace(JobTrace(e.jobId, desc, e.time - t, stageCount))
+    }
+  }
+
+  /** Inline jobs (InlineSparkContext) count as one job with one stage (when tasks > 0) and their tasks. */
   override def onOtherEvent(event: SparkListenerEvent): Unit = event match {
     case e: InlineJob =>
+      val stageDelta = if (e.numTasks > 0) 1L else 0L
       jobs.incrementAndGet()
-      stages.incrementAndGet()
+      if (stageDelta > 0) stages.incrementAndGet()
       tasks.addAndGet(e.numTasks.toLong)
       inline.incrementAndGet()
       scopesOf(e.properties).foreach { s =>
-        s.jobs.incrementAndGet(); s.stages.incrementAndGet(); s.tasks.addAndGet(e.numTasks.toLong); s.inline.incrementAndGet()
+        s.jobs.incrementAndGet()
+        if (stageDelta > 0) s.stages.incrementAndGet()
+        s.tasks.addAndGet(e.numTasks.toLong)
+        s.inline.incrementAndGet()
       }
-      traces.add(JobTrace(e.jobId, s"[inline] ${e.description}", e.durationNs / 1000000, 1))
-      while (traces.size() > 1000) traces.poll()
+      recordTrace(JobTrace(e.jobId, s"[inline] ${e.description}", e.durationNs / 1000000, stageDelta.toInt))
     case _ =>
   }
 
   override def onStageCompleted(e: SparkListenerStageCompleted): Unit = {
     stages.incrementAndGet()
-    Option(stageScopes.remove(e.stageInfo.stageId)).foreach(_.foreach(_.stages.incrementAndGet()))
+    Option(stageScopes.get(e.stageInfo.stageId)).foreach(_.asScala.foreach(_.stages.incrementAndGet()))
   }
+
   override def onTaskEnd(e: SparkListenerTaskEnd): Unit = {
     tasks.incrementAndGet()
-    Option(stageScopes.get(e.stageId)).foreach(_.foreach(_.tasks.incrementAndGet()))
+    Option(stageScopes.get(e.stageId)).foreach(_.asScala.foreach(_.tasks.incrementAndGet()))
   }
 
   def snapshot(): JobCounts = {
@@ -136,21 +173,22 @@ object JobStats {
   /** Local property naming the running `measure` scopes of a thread (comma-separated ids). */
   val ScopeProperty = "sparky.jobStats.scopes"
 
-  private val shared = new java.util.WeakHashMap[SparkContext, JobStats]()
+  private val shared = new java.util.WeakHashMap[SparkContext, WeakReference[JobStats]]()
 
   /** One shared `JobStats` per SparkContext, attached on first use (any session, Sparky or not). */
   def of(sc: SparkContext): JobStats = shared.synchronized {
-    var stats = shared.get(sc)
+    val ref = shared.get(sc)
+    var stats = if (ref != null) ref.get() else null
     if (stats == null) {
       stats = attach(sc)
-      shared.put(sc, stats)
+      shared.put(sc, new WeakReference(stats))
     }
     stats
   }
 
   /** A new listener of its own (counts from now on); prefer [[of]] to share one. */
   def attach(sc: SparkContext): JobStats = {
-    val stats = new JobStats(sc)
+    val stats = new JobStats(new WeakReference(sc))
     sc.addSparkListener(stats)
     stats
   }

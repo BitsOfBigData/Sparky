@@ -63,7 +63,7 @@ object InMemoryKafkaRule extends Rule[LogicalPlan] {
 
   private def isKafkaTable(t: Table): Boolean = t.isInstanceOf[KafkaSourceProvider#KafkaTable]
 
-  override def apply(plan: LogicalPlan): LogicalPlan = plan transformUp {
+  override def apply(plan: LogicalPlan): LogicalPlan = plan.transformUpWithSubqueries {
     case r: StreamingRelationV2 if isKafkaTable(r.table) && InMemoryKafkaOptions.inMemory(r.extraOptions) =>
       r.copy(table = new InMemoryKafkaTable(r.table))
     case r: DataSourceV2Relation if isKafkaTable(r.table) && InMemoryKafkaOptions.inMemory(r.options) =>

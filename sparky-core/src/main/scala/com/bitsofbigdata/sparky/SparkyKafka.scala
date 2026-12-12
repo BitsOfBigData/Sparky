@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky
 
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.consumer.{Consumer, ConsumerRecord, OffsetAndMetadata}
-import org.apache.kafka.clients.producer.Producer
+import org.apache.kafka.clients.producer.{Producer, RecordMetadata}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{Deserializer, Serializer}
 
@@ -93,6 +93,26 @@ trait KafkaBroker extends AutoCloseable {
   /** An `Admin` for topics, offsets, records and consumer group offsets; other calls are unsupported. */
   def createAdmin(): Admin
 
+  /** An `Admin` from settings (`bootstrap.servers`, if given, must name this broker). */
+  def createAdmin(configs: java.util.Map[String, AnyRef]): Admin
+
+  def createAdmin(properties: java.util.Properties): Admin
+
+  /** Sends a UTF-8 string value (null key) synchronously and returns its metadata. */
+  def send(topic: String, value: String): RecordMetadata
+
+  /** Sends a UTF-8 string key and value synchronously and returns its metadata. */
+  def send(topic: String, key: String, value: String): RecordMetadata
+
+  /** Sends a UTF-8 string key, value and event timestamp synchronously. */
+  def send(topic: String, key: String, value: String, timestamp: Long): RecordMetadata
+
+  /** Sends a UTF-8 string key, value and event timestamp to an explicit partition synchronously. */
+  def send(topic: String, partition: Int, key: String, value: String, timestamp: Long): RecordMetadata
+
+  /** Sends raw byte key and value synchronously. */
+  def sendBytes(topic: String, key: Array[Byte], value: Array[Byte]): RecordMetadata
+
   /**
    * The committed records of `topic` (transactional ones only once committed), ordered by
    * partition and offset, for assertions.
@@ -100,6 +120,12 @@ trait KafkaBroker extends AutoCloseable {
   def records(topic: String): java.util.List[ConsumerRecord[Array[Byte], Array[Byte]]]
 
   def records[K, V](topic: String, keyDeserializer: Deserializer[K], valueDeserializer: Deserializer[V]): java.util.List[ConsumerRecord[K, V]]
+
+  /** Committed UTF-8 string values of `topic`, ordered by partition and offset. */
+  def readStrings(topic: String): java.util.List[String]
+
+  /** Committed records of `topic` decoded as UTF-8 strings (key and value). */
+  def readRecords(topic: String): java.util.List[ConsumerRecord[String, String]]
 
   /** The offsets committed by `groupId`. */
   def committedOffsets(groupId: String): java.util.Map[TopicPartition, OffsetAndMetadata]

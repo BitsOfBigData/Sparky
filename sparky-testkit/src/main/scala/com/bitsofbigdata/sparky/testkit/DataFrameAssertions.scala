@@ -1,6 +1,7 @@
 package com.bitsofbigdata.sparky.testkit
 
 import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 
 import org.apache.spark.sql.{DataFrame, Row}
 import org.apache.spark.sql.types.{ArrayType, DataType, MapType, StructType}
@@ -29,6 +30,16 @@ object DataFrameAssertions {
   /** `df` contains exactly `expected` (in any order unless `ignoreOrder = false`). */
   def assertRows(df: DataFrame, ignoreOrder: Boolean = true)(expected: Row*): Unit =
     DataFrameDiff.rows(df.collect().toSeq, expected, ignoreOrder, df.schema).foreach(fail)
+
+  /** `df` contains no rows. */
+  def assertEmpty(df: DataFrame): Unit =
+    assertRows(df)()
+
+  /** `df` contains exactly `expected` rows. */
+  def assertCount(df: DataFrame, expected: Long): Unit = {
+    val actual = df.count()
+    if (actual != expected) fail(s"expected $expected row(s), got $actual (schema ${df.schema.toDDL})")
+  }
 
   /** `df`'s schema equals the DDL (e.g. `"id INT, name STRING"`); nullability only if `checkNullability`. */
   def assertSchema(df: DataFrame, ddl: String, checkNullability: Boolean = false): Unit =
@@ -59,13 +70,19 @@ object DataFrameDiff {
       val missing = multisetDiff(e, a)
       val extra = multisetDiff(a, e)
       if (missing.isEmpty && extra.isEmpty) None
-      else Some(
-        s"rows differ (${actual.size} actual, ${expected.size} expected; schema ${schema.toDDL})\n" +
-          render("missing (expected, not in actual)", missing) + render("unexpected (in actual, not expected)", extra))
+      else {
+        val showTypes = missing.map(show(_, typed = false)) == extra.map(show(_, typed = false))
+        Some(
+          s"rows differ (${actual.size} actual, ${expected.size} expected; schema ${schema.toDDL})\n" +
+            render("missing (expected, not in actual)", missing, showTypes) +
+            render("unexpected (in actual, not expected)", extra, showTypes))
+      }
     } else {
       val firstDiff = a.zip(e).indexWhere { case (x, y) => x != y }
-      if (firstDiff >= 0)
-        Some(s"rows differ at position $firstDiff\n  actual:   ${show(a(firstDiff))}\n  expected: ${show(e(firstDiff))}")
+      if (firstDiff >= 0) {
+        val showTypes = show(a(firstDiff), typed = false) == show(e(firstDiff), typed = false)
+        Some(s"rows differ at position $firstDiff\n  actual:   ${show(a(firstDiff), showTypes)}\n  expected: ${show(e(firstDiff), showTypes)}")
+      }
       else if (a.size != e.size) Some(s"row counts differ: ${a.size} actual, ${e.size} expected")
       else None
     }
@@ -74,17 +91,19 @@ object DataFrameDiff {
   private case object NaN { override def toString = "NaN" }
 
   private[testkit] def normalize(v: Any): Any = v match {
-    case null                         => null
-    case r: Row                       => r.toSeq.map(normalize).toVector
-    case d: Double if d.isNaN         => NaN
-    case f: Float if f.isNaN          => NaN
-    case d: java.math.BigDecimal      => BigDecimal(d.stripTrailingZeros())
-    case d: BigDecimal                => BigDecimal(d.bigDecimal.stripTrailingZeros())
-    case b: Array[Byte]               => b.toVector
-    case a: Array[_]                  => a.toVector.map(normalize)
+    case null                          => null
+    case r: Row                        => r.toSeq.map(normalize).toVector
+    case d: Double if d.isNaN          => NaN
+    case f: Float if f.isNaN           => NaN
+    case d: java.math.BigDecimal       => BigDecimal(d.stripTrailingZeros())
+    case d: BigDecimal                 => BigDecimal(d.bigDecimal.stripTrailingZeros())
+    case b: Array[Byte]                => b.toVector
+    case a: Array[_]                   => a.toVector.map(normalize)
     case m: scala.collection.Map[_, _] => m.map { case (k, x) => normalize(k) -> normalize(x) }.toMap
-    case s: scala.collection.Seq[_]   => s.toVector.map(normalize)
-    case other                        => other
+    case m: java.util.Map[_, _]        => m.asScala.map { case (k, x) => normalize(k) -> normalize(x) }.toMap
+    case s: scala.collection.Seq[_]    => s.toVector.map(normalize)
+    case l: java.util.List[_]          => l.asScala.toVector.map(normalize)
+    case other                         => other
   }
 
   private[testkit] def multisetDiff(from: Seq[Any], remove: Seq[Any]): Seq[Any] = {
@@ -98,18 +117,19 @@ object DataFrameDiff {
     }
   }
 
-  private def show(v: Any): String = v match {
+  private def show(v: Any, typed: Boolean): String = v match {
     case null                         => "null"
-    case s: Vector[_]                 => s.map(show).mkString("[", ", ", "]")
-    case m: Map[_, _]                 => m.map { case (k, x) => s"${show(k)} -> ${show(x)}" }.mkString("{", ", ", "}")
+    case s: Vector[_]                 => s.map(show(_, typed)).mkString("[", ", ", "]")
+    case m: Map[_, _]                 => m.map { case (k, x) => s"${show(k, typed)} -> ${show(x, typed)}" }.mkString("{", ", ", "}")
     case s: String                    => s"\"$s\""
+    case other if typed               => s"$other (${other.getClass.getSimpleName})"
     case other                        => other.toString
   }
 
-  private def render(title: String, rows: Seq[Any]): String =
+  private def render(title: String, rows: Seq[Any], typed: Boolean): String =
     if (rows.isEmpty) ""
     else {
-      val shown = rows.take(20).map(r => s"    ${show(r)}").mkString("\n")
+      val shown = rows.take(20).map(r => s"    ${show(r, typed)}").mkString("\n")
       val more = if (rows.size > 20) s"\n    ... ${rows.size - 20} more" else ""
       s"  $title: ${rows.size}\n$shown$more\n"
     }

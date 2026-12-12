@@ -14,7 +14,7 @@ import org.apache.spark.memory.{MemoryMode, TaskMemoryManager}
 import org.apache.spark.rdd.{InputFileBlockHolder, RDD}
 import org.apache.spark.util.Utils
 
-/** Posted on the listener bus for every job nano ran inline (no SparkListenerJobStart/End for them). */
+/** Posted on the listener bus for every job Sparky ran inline (no SparkListenerJobStart/End for them). */
 case class InlineJob(jobId: Int, stageId: Int, numTasks: Int, durationNs: Long, description: String,
     failed: Boolean, properties: java.util.Properties = null) extends SparkListenerEvent
 
@@ -34,8 +34,13 @@ object InlineJobRunner {
   // Above anything TaskSchedulerImpl hands out in a test JVM; fits in an Int for APIs that narrow it.
   private val nextTaskId = new AtomicLong(1L << 30)
 
-  /** Running inline tasks, for cancellation: task attempt id -> (context, job properties). */
-  private val running = new ConcurrentHashMap[Long, (TaskContextImpl, Properties)]()
+  /** Running inline tasks, for cancellation: task attempt id -> (context, job properties, jobId, stageId). */
+  private final case class RunningTask(context: TaskContextImpl, properties: Properties, jobId: Int, stageId: Int)
+  private val running = new ConcurrentHashMap[Long, RunningTask]()
+
+  /** Job groups and tags cancelled with `*Future*`: future inline jobs with them fail immediately. */
+  private val cancelledGroups = ConcurrentHashMap.newKeySet[String]()
+  private val cancelledTags   = ConcurrentHashMap.newKeySet[String]()
 
   /** True when `rdd`'s lineage has no shuffle dependency and no barrier RDD. */
   def canRunInline(rdd: RDD[_]): Boolean = {
@@ -69,16 +74,17 @@ object InlineJobRunner {
     val description = Option(properties.getProperty(SparkContext.SPARK_JOB_DESCRIPTION))
       .getOrElse(rdd.toString)
     val start = System.nanoTime()
-    var failed = false
+    var failed = true
     env.outputCommitCoordinator.stageStart(stageId, rdd.partitions.length - 1)
     try {
+      checkCancelledBeforeStart(properties, stageId)
       partitions.zipWithIndex.foreach { case (p, index) =>
-        resultHandler(index, runTask(env, rdd, func, p, stageId, rdd.partitions.length, properties))
+        val value =
+          try runTask(env, rdd, func, p, jobId, stageId, rdd.partitions.length, properties)
+          catch { case NonFatal(e) => throw jobFailure(e, stageId) }
+        resultHandler(index, value)
       }
-    } catch {
-      case NonFatal(e) =>
-        failed = true
-        throw jobFailure(e, stageId)
+      failed = false
     } finally {
       env.outputCommitCoordinator.stageEnd(stageId)
       sc.listenerBus.post(InlineJob(jobId, stageId, partitions.size, System.nanoTime() - start, description, failed, properties))
@@ -86,51 +92,73 @@ object InlineJobRunner {
     rdd.doCheckpoint()
   }
 
+  private def checkCancelledBeforeStart(properties: Properties, stageId: Int): Unit = {
+    val group = properties.getProperty(SparkContext.SPARK_JOB_GROUP_ID)
+    if (group != null && cancelledGroups.contains(group)) {
+      throw new SparkException(s"Job aborted due to stage failure: stage $stageId.0 (inline) cancelled as part of job group $group")
+    }
+    val tags = properties.getProperty(SparkContext.SPARK_JOB_TAGS)
+    if (tags != null && tags.split(SparkContext.SPARK_JOB_TAGS_SEP).exists(cancelledTags.contains)) {
+      throw new SparkException(s"Job aborted due to stage failure: stage $stageId.0 (inline) cancelled by job tag")
+    }
+  }
+
   private def runTask[T, U](
       env: SparkEnv,
       rdd: RDD[T],
       func: (TaskContext, Iterator[T]) => U,
       partition: Int,
+      jobId: Int,
       stageId: Int,
       numPartitions: Int,
       properties: Properties): U = {
     val taskId = nextTaskId.getAndIncrement()
     val blockManager = env.blockManager
     val memoryManager = new TaskMemoryManager(env.memoryManager, taskId)
-    blockManager.registerTask(taskId)
     val context = new TaskContextImpl(
       stageId, 0, partition, taskId, 0, numPartitions, memoryManager, properties,
       env.metricsSystem, TaskMetrics.empty, 1, Map.empty)
     val previous = TaskContext.get()
-    running.put(taskId, (context, properties))
-    InputFileBlockHolder.initialize()
-    TaskContext.setTaskContext(context)
+    val prevFilePath = if (previous != null) InputFileBlockHolder.getInputFilePath.toString else null
+    val prevOffset   = if (previous != null) InputFileBlockHolder.getStartOffset else -1L
+    val prevLength   = if (previous != null) InputFileBlockHolder.getLength else -1L
+    var registered = false
     try {
-      val result =
-        try {
-          context.killTaskIfInterrupted()
-          val r = func(context, rdd.iterator(rdd.partitions(partition), context))
-          context.markTaskCompleted(None)
-          r
-        } catch {
-          case t: Throwable =>
-            try context.markTaskFailed(t)
-            catch { case NonFatal(e) => t.addSuppressed(e) }
-            try context.markTaskCompleted(Some(t))
-            catch { case NonFatal(e) => t.addSuppressed(e) }
-            throw t
-        }
-      result
+      blockManager.registerTask(taskId)
+      registered = true
+      running.put(taskId, RunningTask(context, properties, jobId, stageId))
+      InputFileBlockHolder.initialize()
+      TaskContext.setTaskContext(context)
+      try {
+        context.killTaskIfInterrupted()
+        val r = func(context, rdd.iterator(rdd.partitions(partition), context))
+        context.markTaskCompleted(None)
+        r
+      } catch {
+        case t: Throwable =>
+          try context.markTaskFailed(t)
+          catch { case NonFatal(e) => t.addSuppressed(e) }
+          try context.markTaskCompleted(Some(t))
+          catch { case NonFatal(e) => t.addSuppressed(e) }
+          throw t
+      }
     } finally {
       running.remove(taskId)
       try {
-        blockManager.memoryStore.releaseUnrollMemoryForThisTask(MemoryMode.ON_HEAP)
-        blockManager.memoryStore.releaseUnrollMemoryForThisTask(MemoryMode.OFF_HEAP)
-        memoryManager.cleanUpAllAllocatedMemory()
-        blockManager.releaseAllLocksForTask(taskId)
+        if (registered) {
+          blockManager.memoryStore.releaseUnrollMemoryForThisTask(MemoryMode.ON_HEAP)
+          blockManager.memoryStore.releaseUnrollMemoryForThisTask(MemoryMode.OFF_HEAP)
+          memoryManager.cleanUpAllAllocatedMemory()
+          blockManager.releaseAllLocksForTask(taskId)
+        }
       } finally {
-        if (previous == null) TaskContext.unset() else TaskContext.setTaskContext(previous)
-        InputFileBlockHolder.unset()
+        if (previous == null) {
+          TaskContext.unset()
+          InputFileBlockHolder.unset()
+        } else {
+          TaskContext.setTaskContext(previous)
+          InputFileBlockHolder.set(prevFilePath, prevOffset, prevLength)
+        }
       }
     }
   }
@@ -144,18 +172,34 @@ object InlineJobRunner {
         s"Job aborted due to stage failure: Task failed in stage $stageId.0 (inline), most recent failure: $e", e)
   }
 
-  /** Marks the running inline tasks whose job matches `matches` (by its properties) as interrupted. */
-  private def cancel(reason: String)(matches: Properties => Boolean): Unit =
-    running.values().asScala.foreach { case (context, props) =>
-      if (matches(props)) context.markInterrupted(reason)
+  /** Marks the running inline tasks matching `matches` as interrupted. */
+  private def cancel(reason: String)(matches: RunningTask => Boolean): Unit =
+    running.values().asScala.foreach { rt =>
+      if (matches(rt)) rt.context.markInterrupted(reason)
     }
 
+  def cancelJob(jobId: Int, reason: String): Unit =
+    cancel(reason)(_.jobId == jobId)
+
+  def cancelStage(stageId: Int, reason: String): Unit =
+    cancel(reason)(_.stageId == stageId)
+
   def cancelJobGroup(groupId: String, reason: String): Unit =
-    cancel(reason)(p => p.getProperty(SparkContext.SPARK_JOB_GROUP_ID) == groupId)
+    cancel(reason)(_.properties.getProperty(SparkContext.SPARK_JOB_GROUP_ID) == groupId)
+
+  def cancelJobGroupAndFutureJobs(groupId: String, reason: String): Unit = {
+    if (groupId != null) cancelledGroups.add(groupId)
+    cancelJobGroup(groupId, reason)
+  }
 
   def cancelJobsWithTag(tag: String, reason: String): Unit =
-    cancel(reason)(p => Option(p.getProperty(SparkContext.SPARK_JOB_TAGS))
+    cancel(reason)(rt => Option(rt.properties.getProperty(SparkContext.SPARK_JOB_TAGS))
       .exists(_.split(SparkContext.SPARK_JOB_TAGS_SEP).contains(tag)))
+
+  def cancelJobsWithTagWithFuture(tag: String, reason: String): Unit = {
+    if (tag != null) cancelledTags.add(tag)
+    cancelJobsWithTag(tag, reason)
+  }
 
   def cancelAll(reason: String): Unit = cancel(reason)(_ => true)
 }
@@ -186,4 +230,9 @@ abstract class InlineSparkContextBase(config: org.apache.spark.SparkConf) extend
 
   override private[spark] def clean[F <: AnyRef](f: F, checkSerializable: Boolean = true): F =
     super.clean(f, checkSerializable && !inlineEnabled)
+
+  override private[spark] def cancelJobsWithTagWithFuture(tag: String, reason: String): scala.concurrent.Future[Seq[ActiveJob]] = {
+    InlineJobRunner.cancelJobsWithTagWithFuture(tag, reason)
+    super.cancelJobsWithTagWithFuture(tag, reason)
+  }
 }

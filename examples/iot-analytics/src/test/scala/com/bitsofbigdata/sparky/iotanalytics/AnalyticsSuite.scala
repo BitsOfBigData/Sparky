@@ -2,15 +2,15 @@ package com.bitsofbigdata.sparky.iotanalytics
 
 import java.nio.file.{Files, Path}
 import java.time.Instant
-import java.util.Properties
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.bitsofbigdata.sparky.{SparkyExtensions, SparkyProfiles, SparkySession}
+import scala.collection.mutable.ArrayBuffer
+
+import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions, SparkyProfiles, SparkySession}
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import org.apache.kafka.clients.producer.{Producer, ProducerRecord}
-import org.apache.kafka.common.serialization.StringSerializer
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.streaming.{StreamingQueryProgress, Trigger}
+import org.scalatest.BeforeAndAfterEach
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
@@ -23,42 +23,48 @@ import org.scalatest.funsuite.AnyFunSuite
  * (`testForkedParallel`) and no Docker is needed. The job's code did not change: Spark's
  * `format("kafka")` reaches the in-memory broker through `kafka.bootstrap.servers`.
  */
-trait AnalyticsSuite extends AnyFunSuite with org.scalatest.LoneElement {
+trait AnalyticsSuite extends AnyFunSuite with BeforeAndAfterEach with org.scalatest.LoneElement {
 
   protected lazy val spark: SparkSession = TestSpark.session
 
   private val counter = new AtomicInteger()
   private val mapper = new ObjectMapper()
+  private val brokers = ArrayBuffer.empty[KafkaBroker]
+
+  override protected def afterEach(): Unit =
+    try super.afterEach()
+    finally {
+      brokers.synchronized {
+        brokers.foreach(b => try b.close() catch { case _: Throwable => () })
+        brokers.clear()
+      }
+    }
 
   protected val t0: Instant = Instant.parse("2026-11-27T10:00:00Z")
   protected def at(minutes: Int): Instant = t0.plusSeconds(minutes * 60L)
 
   protected def newAnalytics(kafkaOptions: Map[String, String] = Map.empty): Analytics = {
     val name = s"${getClass.getSimpleName.toLowerCase}-${counter.incrementAndGet()}"
-    val bootstrapServers =
-      // Before Sparky:
-      // KafkaTestCluster.bootstrapServers
-      // With Sparky: an in-memory broker per test, like a Kafka container of its own
-      SparkyExtensions.InMemoryKafka.newBroker().bootstrapServers
+    val broker = SparkyExtensions.InMemoryKafka.newBroker()
+    brokers.synchronized(brokers += broker)
     new Analytics(IotAnalyticsConfig(
-      bootstrapServers = bootstrapServers,
+      bootstrapServers = broker.bootstrapServers,
       readingsTopic = s"$name-readings",
       statsTopic = s"$name-meter-stats",
       checkpointPath = TestSpark.newPath(s"$name-checkpoint"),
       queryName = name,
       trigger = Trigger.AvailableNow(),
-      kafkaOptions = kafkaOptions))
+      kafkaOptions = kafkaOptions), broker)
   }
 
-  protected final class Analytics(val config: IotAnalyticsConfig) {
-    private lazy val producer = TestKafka.producer(config.bootstrapServers)
+  protected final class Analytics(val config: IotAnalyticsConfig, broker: KafkaBroker) {
     private var runs = 0
 
     def reading(meter: String, timestamp: Instant, value: Double, unit: String = "kWh"): Unit =
       send(meter, s"""{"meterNumber":"$meter","readingTimestamp":"$timestamp","value":$value,"unit":"$unit"}""")
 
     def send(key: String, json: String): Unit =
-      producer.send(new ProducerRecord(config.readingsTopic, key, json)).get()
+      broker.send(config.readingsTopic, key, json)
 
     /** Runs the query until everything sent so far is processed; returns its batches' progress. */
     def run(): Seq[StreamingQueryProgress] = {
@@ -116,19 +122,4 @@ object TestSpark {
   private lazy val tmp: Path = Files.createTempDirectory("iot-analytics-tests-")
 
   def newPath(name: String): String = tmp.resolve(name).toString
-}
-
-/** The test producer, from the settings a `KafkaProducer` takes. */
-object TestKafka {
-
-  def producer(bootstrapServers: String): Producer[String, String] = {
-    val props = new Properties()
-    props.put("bootstrap.servers", bootstrapServers)
-    props.put("key.serializer", classOf[StringSerializer].getName)
-    props.put("value.serializer", classOf[StringSerializer].getName)
-    // Before Sparky:
-    // new org.apache.kafka.clients.producer.KafkaProducer[String, String](props)
-    // With Sparky: picks the in-memory broker by bootstrap.servers
-    SparkyExtensions.InMemoryKafka.createProducer[String, String](props)
-  }
 }

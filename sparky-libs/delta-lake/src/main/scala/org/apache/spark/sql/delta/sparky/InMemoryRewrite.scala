@@ -45,16 +45,26 @@ private[sparky] object InMemoryRewrite {
 
   /** Target rows (target columns only) with the file each comes from (as [[fileKey]]). */
   final case class Scan(rows: Array[InternalRow], files: Array[String], index: DriverStateFileIndex) {
-    /** The table's files whose key is in `keys`. */
-    def filesFor(keys: Set[String]): Seq[AddFile] =
-      index.state.files.filter(f => keys.contains(fileKey(index.absolutePath(f.path).toString)))
+    /** The table's files whose key is in `keys`, verifying every touched key resolves to an AddFile. */
+    def filesFor(keys: Set[String]): Seq[AddFile] = {
+      val matched = index.state.files.filter(f => keys.contains(fileKey(index.absolutePath(f.path))))
+      if (matched.size != keys.size) {
+        throw new IllegalStateException(
+          s"sparky: touched ${keys.size} file(s) during in-memory DML but matched ${matched.size} AddFile(s) in table state")
+      }
+      matched
+    }
   }
+
+  /** Quotes a top-level column name so dots, spaces and backticks resolve as a single column. */
+  def quotedCol(name: String): org.apache.spark.sql.Column =
+    col(s"`${name.replace("`", "``")}`")
 
   def scan(spark: SparkSession, target: LogicalPlan, path: Path, state: DriverTableState, files: Seq[AddFile]): Scan = {
     val index = new DriverStateFileIndex(spark, path, state.copy(files = files.toIndexedSeq), Nil)
     val plan = DeltaTableUtils.replaceFileIndex(target, index)
     val attrs = plan.output
-    val df = Dataset.ofRows(classic(spark), plan).select((attrs.map(a => col(a.name)) :+ col("_metadata.file_path")): _*)
+    val df = Dataset.ofRows(classic(spark), plan).select((attrs.map(a => quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
     val collected = df.queryExecution.executedPlan.executeCollect()
     val n = attrs.size
     val rows = collected.map { r =>
@@ -63,11 +73,16 @@ private[sparky] object InMemoryRewrite {
       while (i < n) { values(i) = if (r.isNullAt(i)) null else r.get(i, attrs(i).dataType); i += 1 }
       new GenericInternalRow(values): InternalRow
     }
-    Scan(rows, collected.map(r => fileKey(r.getUTF8String(n).toString)), new DriverStateFileIndex(spark, path, state, Nil))
+    Scan(rows, collected.map(r => uriFileKey(r.getUTF8String(n).toString)), new DriverStateFileIndex(spark, path, state, Nil))
   }
 
-  /** `_metadata.file_path` and `AddFile` paths in one comparable form (the path part). */
-  def fileKey(p: String): String = new Path(new URI(p)).toUri.getPath
+  /** Comparable decoded path key for an `AddFile` resolved via `index.absolutePath(f.path)`. */
+  def fileKey(p: Path): String = p.toUri.getPath
+
+  /** Comparable decoded path key for `_metadata.file_path` (which is URI-encoded by Spark). */
+  def uriFileKey(p: String): String =
+    try new Path(new URI(p)).toUri.getPath
+    catch { case _: java.net.URISyntaxException => new Path(p).toUri.getPath }
 
   /** An interpreted predicate over rows of `attrs` (absent condition: always true). */
   def predicate(condition: Option[Expression], attrs: Seq[Attribute]): InternalRow => Boolean = condition match {

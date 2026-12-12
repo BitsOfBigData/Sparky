@@ -57,7 +57,7 @@ prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the 
 | `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
 | `sparky-libs/kafka` | yes | `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
-| `sparky-testkit` | yes | optional helpers, any test framework: `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths`, `DeltaTesting`, `SparkyTestSession`; Java: `testkit.junit` (`SparkyAssertions`, `SparkyDelta`, `SparkyIsolation`); `-Dsparky.storage=local\|s3` |
+| `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
 | `examples/*` | no | own sbt builds, not part of the main build |
 
 ## Build and test

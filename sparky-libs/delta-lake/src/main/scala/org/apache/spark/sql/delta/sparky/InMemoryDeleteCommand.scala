@@ -34,31 +34,37 @@ case class InMemoryDeleteCommand(
   override lazy val metrics = createMetrics
 
   override def run(spark: SparkSession): Seq[Row] = {
-    val snapshot = deltaLog.update(catalogTableOpt = catalogTable)
-    val reason = InMemoryRewrite.unsupportedReason(spark, snapshot, condition.toSeq)
-    InMemoryRewrite.lastFallbackReason = reason
-    if (reason.isDefined) {
-      InMemoryRewrite.fallbacks.incrementAndGet()
-      return DeleteCommand(deltaLog, catalogTable, target, condition).run(spark)
-    }
+    var fallbackReason: Option[String] = None
     val ran = recordDeltaOperation(deltaLog, "delta.dml.delete") {
       val ran = deltaLog.withNewTransaction(catalogTable) { txn =>
-        DeltaLog.assertRemovable(txn.snapshot)
-        val state = DriverTableState.of(txn.snapshot).getOrElse(
-          throw new IllegalStateException(s"nano DELETE: no driver-side state for version ${txn.snapshot.version}"))
-        val skip = InMemoryTxn.alreadyExecuted(spark, state)
-        if (!skip) {
-          InMemoryRewrite.runs.incrementAndGet()
-          val actions = performDelete(spark, txn, state)
-          val operation = DeltaOperations.Delete(condition.toSeq)
-          InMemoryTxn.validateNumRecords(spark, actions, "DELETE", _ <= _)
-          txn.commitIfNeeded(actions = actions, op = operation,
-            tags = RowTracking.addPreservedRowTrackingTagIfNotSet(txn.snapshot))
+        val reason = InMemoryRewrite.unsupportedReason(spark, txn.snapshot, condition.toSeq)
+        InMemoryRewrite.lastFallbackReason = reason
+        if (reason.isDefined) {
+          fallbackReason = reason
+          false
+        } else {
+          DeltaLog.assertRemovable(txn.snapshot)
+          val state = DriverTableState.of(txn.snapshot).getOrElse(
+            throw new IllegalStateException(s"sparky DELETE: no driver-side state for version ${txn.snapshot.version}"))
+          val skip = InMemoryTxn.alreadyExecuted(spark, state)
+          if (!skip) {
+            txn.readWholeTable()
+            InMemoryRewrite.runs.incrementAndGet()
+            val actions = performDelete(spark, txn, state)
+            val operation = DeltaOperations.Delete(condition.toSeq)
+            InMemoryTxn.validateNumRecords(spark, actions, "DELETE", _ <= _)
+            txn.commitIfNeeded(actions = actions, op = operation,
+              tags = RowTracking.addPreservedRowTrackingTagIfNotSet(txn.snapshot))
+          }
+          !skip
         }
-        !skip
       }
       if (ran) InMemoryRewrite.classic(spark).sharedState.cacheManager.recacheByPlan(InMemoryRewrite.classic(spark), target)
       ran
+    }
+    if (fallbackReason.isDefined) {
+      InMemoryRewrite.fallbacks.incrementAndGet()
+      return DeleteCommand(deltaLog, catalogTable, target, condition).run(spark)
     }
     if (!ran) Seq.empty
     else if (metrics("numRemovedFiles").value > 0 && metrics("numDeletedRows").value == 0) Seq(Row(-1L))

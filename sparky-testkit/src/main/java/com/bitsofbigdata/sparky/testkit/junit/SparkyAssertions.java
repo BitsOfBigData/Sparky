@@ -48,6 +48,19 @@ public final class SparkyAssertions {
         assertRows(df, false, Arrays.asList(expected));
     }
 
+    /** {@code df} contains no rows. */
+    public static void assertEmpty(Dataset<Row> df) {
+        assertRows(df, true, List.of());
+    }
+
+    /** {@code df} contains exactly {@code expected} rows. */
+    public static void assertCount(Dataset<Row> df, long expected) {
+        long actual = df.count();
+        if (actual != expected) {
+            Assertions.fail("expected " + expected + " row(s), got " + actual + " (schema " + df.schema().toDDL() + ")");
+        }
+    }
+
     public static void assertRows(Dataset<Row> df, boolean ignoreOrder, List<Row> expected) {
         failIf(DataFrameDiff.rows(seq(df.collectAsList()), seq(expected), ignoreOrder, df.schema()));
     }
@@ -98,14 +111,14 @@ public final class SparkyAssertions {
 
     private static <T> Measured<T> measure(SparkSession spark, ThrowingSupplier<T> body) {
         JobStats stats = JobStats.of(spark.sparkContext());
-        JobCounts before = stats.snapshot();
-        T result;
-        try {
-            result = body.get();
-        } catch (Throwable t) {
-            throw sneaky(t);
-        }
-        return new Measured<>(result, stats.snapshot().$minus(before));
+        scala.Tuple2<T, JobCounts> measured = stats.measure(() -> {
+            try {
+                return body.get();
+            } catch (Throwable t) {
+                throw sneaky(t);
+            }
+        });
+        return new Measured<>(measured._1(), measured._2());
     }
 
     private static ThrowingSupplier<Object> asSupplier(Executable body) {

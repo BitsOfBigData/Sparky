@@ -12,7 +12,7 @@ import org.apache.spark.sql.types.{ArrayType, DataType, ObjectType}
 
 /**
  * Works around a Spark 4.2 bug in interpreted deserializers (`spark.sql.codegen.factoryMode=NO_CODEGEN`,
- * part of the nano profile): an `Array[T]` field with a non-primitive `T` (`Array[String]`,
+ * part of Sparky's profiles): an `Array[T]` field with a non-primitive `T` (`Array[String]`,
  * `Array[CaseClass]`, ...) is deserialized as `Invoke(MapObjects(..), "array", ObjectType(T[]))`.
  * Generated code fills a `T[]`, but interpreted `MapObjects` fills an `Object[]`, so the object's
  * constructor fails with `argument type mismatch` (`EXPRESSION_DECODING_FAILED`): `Dataset.collect`
@@ -65,6 +65,7 @@ case class TypedArray(child: Expression, cls: Class[_]) extends UnaryExpression 
 object TypedArray {
   def toTypedArray(data: ArrayData, cls: Class[_]): AnyRef = {
     val elements = data.array.asInstanceOf[Array[AnyRef]]
-    java.util.Arrays.copyOf[AnyRef, AnyRef](elements, data.numElements(), cls.asInstanceOf[Class[Array[AnyRef]]])
+    if ((elements.getClass eq cls) && elements.length == data.numElements()) elements
+    else java.util.Arrays.copyOf[AnyRef, AnyRef](elements, data.numElements(), cls.asInstanceOf[Class[Array[AnyRef]]])
   }
 }

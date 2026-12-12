@@ -46,8 +46,11 @@ final class Profile private[sparky] (
     new Profile(level, components, groups.filterNot(g => groupNames.contains(g.name)))
   }
 
-  /** The profile plus extra groups (e.g. [[SparkConfGroups.singlePassAnalyzer]]). */
-  @varargs def plus(extra: ConfGroup*): Profile = new Profile(level, components, groups ++ extra)
+  /** The profile plus extra groups (e.g. [[SparkConfGroups.singlePassAnalyzer]]); replaces any group with the same name. */
+  @varargs def plus(extra: ConfGroup*): Profile = {
+    val extraNames = extra.map(_.name).toSet
+    new Profile(level, components, groups.filterNot(g => extraNames.contains(g.name)) ++ extra)
+  }
 
   /** Needs an [[InlineSparkContext]], which only [[SparkySession.builder]] creates. */
   def needsInlineContext: Boolean = groups.contains(SparkConfGroups.inline)
@@ -55,9 +58,13 @@ final class Profile private[sparky] (
   /**
    * The profile as `-Dspark.*` JVM options: `SparkConf` loads `spark.*` system properties, and the
    * Sparky extensions load through ServiceLoader, so unchanged `SparkSession.builder().getOrCreate()`
-   * code runs with the profile. Not possible for `patchedEngine` (needs its own SparkContext).
+   * code runs with the profile. Not possible when `inline` is enabled (needs its own SparkContext).
    */
-  def javaOptions: Seq[String] = SparkConfGroups.javaOptions(settings)
+  def javaOptions: Seq[String] = {
+    require(!needsInlineContext,
+      s"sparky: profile $name needs SparkySession.builder() (inline execution cannot be activated through JVM options; use without(\"inline\") or planRewrites)")
+    SparkConfGroups.javaOptions(settings)
+  }
 
   def javaOptionsAsJava: java.util.List[String] = javaOptions.asJava
 

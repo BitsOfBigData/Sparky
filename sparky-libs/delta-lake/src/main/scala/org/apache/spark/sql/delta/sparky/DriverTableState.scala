@@ -39,8 +39,27 @@ final case class DriverTableState(
 
 object DriverTableState {
 
+  /** Identity of commit 0 + table metadata id, so a recreated table at the same path never reuses an old replay. */
+  private final case class TableIdentity(commit0Mtime: Long, commit0Len: Long, metadataId: String)
+
+  /** Cached replay state (no DeltaLog reference retained so stopped sessions can be GC'd). */
+  private final case class CachedSnapshot(
+      version: Long,
+      protocol: Protocol,
+      metadata: Metadata,
+      files: IndexedSeq[AddFile],
+      transactions: Seq[SetTransaction],
+      domainMetadatas: Seq[DomainMetadata]) {
+    def toState(deltaLog: DeltaLog): DriverTableState =
+      DriverTableState(deltaLog, version, protocol, metadata, files, transactions, domainMetadatas)
+  }
+
   /** Replay of one table, advanced commit by commit; guarded by its own lock. */
-  private final class Replay(val replay: InMemoryLogReplay, var version: Long, var state: DriverTableState)
+  private final class Replay(
+      val identity: TableIdentity,
+      val replay: InMemoryLogReplay,
+      @volatile var version: Long,
+      @volatile var snapshot: CachedSnapshot)
 
   private val replays = new ConcurrentHashMap[Path, Replay]()
 
@@ -58,20 +77,35 @@ object DriverTableState {
     if (segment.checkpointProvider.version >= 0 || snapshot.version < 0) return None
     if (deltas.map(_._1) != (0L to snapshot.version)) return None // not a complete commit history
 
+    val commit0 = deltas.head._2
+    val identity = TableIdentity(commit0.getModificationTime, commit0.getLen, snapshot.metadata.id)
     val key = snapshot.deltaLog.logPath
     val cached = replays.get(key)
-    if (cached != null) cached.synchronized {
-      if (cached.version == snapshot.version && cached.state.metadata == snapshot.metadata) return Some(cached.state)
-      if (cached.version < snapshot.version) {
-        advance(snapshot, cached, deltas.filter(_._1 > cached.version))
-        return Some(cached.state)
-      }
-    }
-    // first use of this table in the JVM, or an older version than cached (time travel): replay from 0
-    val fresh = new Replay(new InMemoryLogReplay(None, None), -1L, null)
+    val hit: Option[DriverTableState] =
+      if (cached != null && cached.identity == identity) cached.synchronized {
+        if (cached.version == snapshot.version && cached.snapshot.metadata == snapshot.metadata)
+          Some(cached.snapshot.toState(snapshot.deltaLog))
+        else if (cached.version < snapshot.version) {
+          try {
+            advance(snapshot, cached, deltas.filter(_._1 > cached.version))
+            Some(cached.snapshot.toState(snapshot.deltaLog))
+          } catch {
+            case e: Throwable =>
+              // Drop partially advanced replay so future calls rebuild cleanly from commit 0.
+              replays.remove(key, cached)
+              throw e
+          }
+        } else None
+      } else None
+    if (hit.isDefined) return hit
+    // First use, recreated table at same path, or time-travel to an older version: replay from 0.
+    val fresh = new Replay(identity, new InMemoryLogReplay(None, None), -1L, null)
     advance(snapshot, fresh, deltas)
-    if (cached == null || cached.version <= fresh.version) replays.put(key, fresh)
-    Some(fresh.state)
+    replays.compute(key, (_, existing) => {
+      if (existing == null || existing.identity != identity || existing.version <= fresh.version) fresh
+      else existing
+    })
+    Some(fresh.snapshot.toState(snapshot.deltaLog))
   }
 
   private def advance(
@@ -91,8 +125,7 @@ object DriverTableState {
       r.replay.append(v, actions)
       r.version = v
     }
-    r.state = DriverTableState(
-      deltaLog,
+    r.snapshot = CachedSnapshot(
       r.version,
       r.replay.getProtocol.orNull,
       r.replay.getMetadata.orNull,

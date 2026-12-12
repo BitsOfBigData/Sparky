@@ -2,10 +2,11 @@ package org.apache.spark.sql.delta.sparky
 
 import scala.util.control.NonFatal
 
+import org.apache.spark.internal.Logging
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
 import org.apache.spark.sql.catalyst.rules.Rule
-import org.apache.spark.sql.delta.{NoMapping, OptimisticTransaction}
+import org.apache.spark.sql.delta.{NoMapping, OptimisticTransaction, RowTracking}
 import org.apache.spark.sql.delta.files.TahoeLogFileIndex
 import org.apache.spark.sql.execution.datasources.{HadoopFsRelation, LogicalRelation}
 
@@ -15,8 +16,8 @@ import org.apache.spark.sql.execution.datasources.{HadoopFsRelation, LogicalRela
  * runs later) nor the relation's size estimate reconstructs the table state with Spark queries.
  *
  * Kept as Delta's own index (falls back) for: time travel, reads inside an active Delta
- * transaction (DML commands track what they read), column mapping, deletion vectors, a schema
- * that changed since analysis, log segments with a checkpoint, and when switched off
+ * transaction (DML commands track what they read), column mapping, row tracking, deletion vectors,
+ * a schema that changed since analysis, log segments with a checkpoint, and when switched off
  * (`spark.sparky.delta.driverState.enabled`, default false; on in `DeltaConfGroups`).
  */
 class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
@@ -27,8 +28,8 @@ class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
       case l: LogicalRelation => l.relation match {
         case fs: HadoopFsRelation => fs.location match {
           case index: TahoeLogFileIndex if !index.isTimeTravelQuery =>
-            DriverStateReadRule.nanoIndex(session, index)
-              .map(nano => l.copy(relation = fs.copy(location = nano)(fs.sparkSession)))
+            DriverStateReadRule.driverStateIndex(session, index)
+              .map(dsi => l.copy(relation = fs.copy(location = dsi)(fs.sparkSession)))
               .getOrElse(l)
           case _ => l
         }
@@ -37,23 +38,26 @@ class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
     }
 }
 
-object DriverStateReadRule {
+object DriverStateReadRule extends Logging {
   val Enabled = "spark.sparky.delta.driverState.enabled"
 
   def enabled(session: SparkSession): Boolean =
     session.sessionState.conf.getConfString(Enabled, "false").toBoolean
 
-  private[sparky] def nanoIndex(session: SparkSession, index: TahoeLogFileIndex): Option[DriverStateFileIndex] =
+  private[sparky] def driverStateIndex(session: SparkSession, index: TahoeLogFileIndex): Option[DriverStateFileIndex] =
     try {
       val snapshot = index.deltaLog.update(stalenessAcceptable = true, catalogTableOpt = index.catalogTableOpt)
       val usable = snapshot.metadata.schema.nonEmpty &&
         snapshot.metadata.schema == index.metadata.schema &&
-        snapshot.metadata.columnMappingMode == NoMapping
+        snapshot.metadata.columnMappingMode == NoMapping &&
+        !RowTracking.isEnabled(snapshot.protocol, snapshot.metadata)
       if (!usable) None
       else DriverTableState.of(snapshot)
         .filterNot(_.files.exists(_.deletionVector != null))
         .map(state => new DriverStateFileIndex(session, index.path, state, index.partitionFilters))
     } catch {
-      case NonFatal(_) => None // Delta's own index reports whatever is wrong
+      case NonFatal(e) =>
+        logDebug(s"sparky: falling back to TahoeLogFileIndex for ${index.path}: ${e.getMessage}")
+        None // Delta's own index reports whatever is wrong
     }
 }

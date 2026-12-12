@@ -108,19 +108,35 @@ private[kafka010] final class InMemoryRangeReader(
 
   private val tp = range.topicPartition
   private val consumer = SparkyExtensions.InMemoryKafka.createConsumer[Array[Byte], Array[Byte]](executorKafkaParams)
-  consumer.assign(ju.List.of(tp))
-
-  private val earliest = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
-  private val latest = consumer.endOffsets(ju.List.of(tp)).get(tp).longValue
-  private val until = if (range.untilOffset < 0) latest else range.untilOffset
-  private val from = {
-    val wanted = if (range.fromOffset < 0) earliest else range.fromOffset
-    if (wanted < earliest) {
-      lost(s"Cannot fetch offset $wanted of $tp: the earliest available offset is $earliest.")
-      earliest
-    } else wanted
-  }
-  consumer.seek(tp, from)
+  private val (earliest, latest, until, from) =
+    try {
+      consumer.assign(ju.List.of(tp))
+      val e = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
+      val l = consumer.endOffsets(ju.List.of(tp)).get(tp).longValue
+      val u = range.untilOffset match {
+        case KafkaOffsetRangeLimit.EARLIEST => e
+        case KafkaOffsetRangeLimit.LATEST   => l
+        case o if o < 0                     => l
+        case o                              => o
+      }
+      val wanted = range.fromOffset match {
+        case KafkaOffsetRangeLimit.LATEST   => l
+        case KafkaOffsetRangeLimit.EARLIEST => e
+        case o if o < 0                     => e
+        case o                              => o
+      }
+      val f =
+        if (wanted < e) {
+          lost(s"Cannot fetch offset $wanted of $tp: the earliest available offset is $e.")
+          e
+        } else wanted
+      consumer.seek(tp, f)
+      (e, l, u, f)
+    } catch {
+      case t: Throwable =>
+        consumer.close()
+        throw t
+    }
 
   private var buffer: Iterator[ConsumerRecord[Array[Byte], Array[Byte]]] = Iterator.empty
 

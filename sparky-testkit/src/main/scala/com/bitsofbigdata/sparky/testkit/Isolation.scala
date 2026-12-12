@@ -33,6 +33,23 @@ object Isolation {
       stopStreams: Boolean = true,
       clearCaches: Boolean = true)
 
+  object Options {
+    /** Default full cleanup for sequential tests sharing one session. */
+    val Default: Options = Options()
+
+    /**
+     * Safe for parallel tests sharing one SparkContext (each on its own `newSession()`):
+     * restores runtime conf and stops this session's streams, leaving shared caches and catalog alone.
+     */
+    val Parallel: Options = Options(clearCaches = false, dropCatalogObjects = false)
+  }
+
+  /** Default full cleanup for sequential tests sharing one session (Java-friendly static). */
+  def defaultOptions: Options = Options.Default
+
+  /** Safe cleanup for parallel tests sharing one SparkContext (Java-friendly static). */
+  def parallelOptions: Options = Options.Parallel
+
   /**
    * The session's settings and catalog at one moment. `restore()` stops streaming queries started
    * since, drops temporary views, tables and databases created since, puts runtime settings back
@@ -51,7 +68,10 @@ object Isolation {
         options.clearCaches        -> (() => Isolation.clearCaches(spark)))
       val errors = steps.collect { case (true, step) => step }
         .flatMap(step => try { step(); None } catch { case NonFatal(e) => Some(e) })
-      errors.headOption.foreach(e => throw e)
+      errors.headOption.foreach { first =>
+        errors.tail.foreach(first.addSuppressed)
+        throw first
+      }
     }
   }
 
@@ -94,30 +114,53 @@ object Isolation {
   }
 }
 
-/** Temp views, tables and databases of a session, to drop what a test added. */
-private[testkit] final case class CatalogState(databases: Set[String], tables: Set[(String, String)], views: Set[String]) {
+/** Temp views, global temp views, temp functions, tables, databases and current DB of a session. */
+private[testkit] final case class CatalogState(
+    databases: Set[String],
+    tables: Set[(String, String)],
+    views: Set[String],
+    globalViews: Set[String],
+    tempFunctions: Set[String],
+    currentDatabase: String) {
 
   def dropAddedSince(spark: SparkSession, before: CatalogState): Unit = {
     (views -- before.views).foreach(v => spark.catalog.dropTempView(v))
+    (globalViews -- before.globalViews).foreach(v => spark.catalog.dropGlobalTempView(v))
+    val classicOpt = spark match {
+      case c: org.apache.spark.sql.classic.SparkSession => Some(c)
+      case _ => None
+    }
+    classicOpt.foreach { classic =>
+      (tempFunctions -- before.tempFunctions).foreach(fn => classic.sessionState.catalog.dropTempFunction(fn, ignoreIfNotExists = true))
+    }
     (tables -- before.tables).filter { case (db, _) => before.databases.contains(db) }.foreach { case (db, t) =>
       spark.sql(s"DROP TABLE IF EXISTS `$db`.`$t`")
     }
     (databases -- before.databases).foreach(db => spark.sql(s"DROP DATABASE IF EXISTS `$db` CASCADE"))
-    if (!before.databases.contains(spark.catalog.currentDatabase)) spark.sql("USE default")
+    val targetDb = if (before.currentDatabase.nonEmpty && before.databases.contains(before.currentDatabase)) before.currentDatabase else "default"
+    if (spark.catalog.currentDatabase != targetDb) spark.sql(s"USE `$targetDb`")
   }
 }
 
 private[testkit] object CatalogState {
-  val empty: CatalogState = CatalogState(Set.empty, Set.empty, Set.empty)
+  val empty: CatalogState = CatalogState(Set.empty, Set.empty, Set.empty, Set.empty, Set.empty, "")
 
   /** From the session catalog directly (no query: the Dataset-returning catalog API plans and decodes rows). */
-  def of(spark: SparkSession): CatalogState = {
-    val catalog = spark.asInstanceOf[org.apache.spark.sql.classic.SparkSession].sessionState.catalog
-    val dbs = catalog.listDatabases().toSet
-    val tables = dbs.toSeq.flatMap(db => catalog.listTables(db, "*", includeLocalTempViews = false))
-      .flatMap(t => t.database.map(_ -> t.table)).toSet
-    val views = catalog.listLocalTempViews("*").map(_.table).toSet
-    CatalogState(dbs, tables, views)
+  def of(spark: SparkSession): CatalogState = spark match {
+    case classic: org.apache.spark.sql.classic.SparkSession =>
+      val catalog = classic.sessionState.catalog
+      val dbs = catalog.listDatabases().toSet
+      val tables = dbs.toSeq.flatMap(db => catalog.listTables(db, "*", includeLocalTempViews = false))
+        .flatMap(t => t.database.map(_ -> t.table)).toSet
+      val views = catalog.listLocalTempViews("*").map(_.table).toSet
+      val globalViews = classic.sharedState.globalTempViewManager.listViewNames("*").toSet
+      val tempFunctions = catalog.listFunctions(catalog.getCurrentDatabase, "*").collect {
+        case (id, "USER") if id.database.isEmpty => id.funcName
+      }.toSet
+      CatalogState(dbs, tables, views, globalViews, tempFunctions, catalog.getCurrentDatabase)
+    case other =>
+      throw new UnsupportedOperationException(
+        s"sparky-testkit: catalog isolation requires a classic SparkSession, got ${other.getClass.getName}")
   }
 }
 

@@ -50,8 +50,10 @@ private[kafka010] final class InMemoryKafkaDataWriter(
       else {
         val array = r.getArray(3)
         (0 until array.numElements()).map { i =>
+          if (array.isNullAt(i)) throw new IllegalArgumentException("Header entry at index " + i + " cannot be null")
           val h = array.getStruct(i, 2)
-          new RecordHeader(h.getUTF8String(0).toString, h.getBinary(1)): Header
+          if (h.isNullAt(0)) throw new IllegalArgumentException("Header key at index " + i + " cannot be null")
+          new RecordHeader(h.getUTF8String(0).toString, if (h.isNullAt(1)) null else h.getBinary(1)): Header
         }.asJava
       }
     val record = new ProducerRecord[Array[Byte], Array[Byte]](topicName.toString, partition, null, r.getBinary(1), r.getBinary(2), headers)

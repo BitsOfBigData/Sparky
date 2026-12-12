@@ -21,7 +21,7 @@ import org.apache.spark.scheduler.{InlineJobRunner, InlineSparkContextBase}
 class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(config) {
 
   private val defaultInline = config.getBoolean(SparkyConf.InlineEnabled, defaultValue = true)
-  private val strict = config.getBoolean(SparkyConf.Strict, defaultValue = false)
+  private val defaultStrict = config.getBoolean(SparkyConf.Strict, defaultValue = false)
   private val fallbacks = new AtomicLong()
 
   /** Jobs that could not run inline (shuffle in the lineage, barrier) and went to the DAGScheduler. */
@@ -30,18 +30,22 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
   override protected def inlineEnabled: Boolean =
     Option(getLocalProperty(SparkyConf.InlineEnabled)).map(_.toBoolean).getOrElse(defaultInline)
 
+  private def strictEnabled: Boolean =
+    Option(getLocalProperty(SparkyConf.Strict)).map(_.toBoolean).getOrElse(defaultStrict)
+
   override def runJob[T, U: ClassTag](
       rdd: RDD[T],
       func: (TaskContext, Iterator[T]) => U,
       partitions: Seq[Int],
       resultHandler: (Int, U) => Unit): Unit = {
     if (isStopped) throw new IllegalStateException("SparkContext has been shutdown")
-    if (inlineEnabled && InlineJobRunner.canRunInline(rdd)) {
+    val enabled = inlineEnabled
+    if (enabled && InlineJobRunner.canRunInline(rdd)) {
       InlineJobRunner.runJob(this, rdd, func, partitions, resultHandler)
     } else {
-      if (inlineEnabled) {
+      if (enabled) {
         fallbacks.incrementAndGet()
-        if (strict) throw new IllegalStateException(
+        if (strictEnabled) throw new IllegalStateException(
           s"sparky (strict): job over $rdd cannot run inline (shuffle or barrier in its lineage)")
       }
       super.runJob(rdd, func, partitions, resultHandler)
@@ -54,12 +58,27 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
    * job, and plans keep working after inline tasks left non-serializable state in their operators
    * (e.g. `SortExec.rowSorter`), which executor tasks set only on their deserialized copies.
    */
-  override def runJob[T, U: ClassTag](rdd: RDD[T], func: Iterator[T] => U, partitions: Seq[Int]): Array[U] =
+  override def runJob[T, U: ClassTag](rdd: RDD[T], func: Iterator[T] => U, partitions: Seq[Int]): Array[U] = {
+    if (isStopped) throw new IllegalStateException("SparkContext has been shutdown")
     if (inlineEnabled && InlineJobRunner.canRunInline(rdd)) {
-      runJob(rdd, (_: TaskContext, it: Iterator[T]) => func(it), partitions)
+      val results = new Array[U](partitions.size)
+      InlineJobRunner.runJob(this, rdd, (_: TaskContext, it: Iterator[T]) => func(it), partitions,
+        (index: Int, res: U) => results(index) = res)
+      results
     } else {
       super.runJob(rdd, func, partitions)
     }
+  }
+
+  override def cancelJob(jobId: Int, reason: String): Unit = {
+    InlineJobRunner.cancelJob(jobId, reason)
+    super.cancelJob(jobId, reason)
+  }
+
+  override def cancelStage(stageId: Int, reason: String): Unit = {
+    InlineJobRunner.cancelStage(stageId, reason)
+    super.cancelStage(stageId, reason)
+  }
 
   override def cancelJobGroup(groupId: String, reason: String): Unit = {
     InlineJobRunner.cancelJobGroup(groupId, reason)
@@ -67,7 +86,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
   }
 
   override def cancelJobGroupAndFutureJobs(groupId: String, reason: String): Unit = {
-    InlineJobRunner.cancelJobGroup(groupId, reason)
+    InlineJobRunner.cancelJobGroupAndFutureJobs(groupId, reason)
     super.cancelJobGroupAndFutureJobs(groupId, reason)
   }
 

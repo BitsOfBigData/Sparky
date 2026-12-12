@@ -77,7 +77,7 @@ lazy val publishedModule = Seq(
 def isolatedSuites(names: String*) = Test / testGrouping := {
   val tests = (Test / definedTests).value
   val fork  = (Test / forkOptions).value.withRunJVMOptions((Test / javaOptions).value.toVector)
-  val (isolated, shared) = tests.partition(t => names.exists(n => t.name.endsWith(n)))
+  val (isolated, shared) = tests.partition(t => names.exists(n => t.name == n || t.name.endsWith("." + n)))
   (Tests.Group("shared", shared, Tests.SubProcess(fork)) +:
     isolated.map(t => Tests.Group(t.name, Seq(t), Tests.SubProcess(fork)))).filter(_.tests.nonEmpty)
 }
@@ -103,7 +103,8 @@ lazy val sparkyDeltaLake = (project in file("sparky-libs/delta-lake"))
     commonSettings,
     publishedModule,
     name := "sparky-delta-lake",
-    libraryDependencies ++= Seq(sparkSql % Provided, delta % Provided)
+    libraryDependencies ++= Seq(sparkSql % Provided, delta % Provided),
+    isolatedSuites("DeltaBugfixesSpec")
   )
 
 // SparkyExtensions.InMemoryKafka: in-memory Kafka (Producer, Consumer, Admin on one in-JVM store),
@@ -125,7 +126,7 @@ lazy val sparkyKafka = (project in file("sparky-libs/kafka"))
 // Spark, Delta, hadoop-aws, testcontainers and JUnit are the consumer's (Provided); Delta and S3 are
 // optional at runtime. No dependency on a test framework (JUnit only for testkit.junit).
 lazy val sparkyTestkit = (project in file("sparky-testkit"))
-  .dependsOn(sparkyCore, sparkyDeltaLake)
+  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyKafka % Test)
   .settings(
     commonSettings,
     publishedModule,
@@ -133,6 +134,7 @@ lazy val sparkyTestkit = (project in file("sparky-testkit"))
     libraryDependencies ++= Seq(
       sparkSql % Provided,
       delta % Provided,
+      kafkaClients % Provided,
       hadoopAws % Provided,
       testcontainers % Provided,
       junitApi % Provided,

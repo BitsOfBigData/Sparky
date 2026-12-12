@@ -1,12 +1,14 @@
 package com.bitsofbigdata.sparky
 
-import java.nio.file.Files
+import java.nio.file.{Files, Path}
+import java.util.Optional
 
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
 
 import org.apache.spark.SparkConf
 import org.apache.spark.sparky.SparkInternals
-import org.apache.spark.sql.SparkSession
+import org.apache.spark.sql.{SparkSession, SparkSessionExtensions}
 
 /**
  * Entry point: a `SparkSession` running a Sparky [[Profile]].
@@ -32,10 +34,29 @@ object SparkySession {
       SparkyProfiles.fromName(name, session.conf.getOption(SparkyConf.Components).getOrElse(""))
     }
 
+  /** Java-friendly [[profileOf]]. */
+  def profileOfAsJava(session: SparkSession): Optional[Profile] =
+    profileOf(session).map(Optional.of[Profile]).getOrElse(Optional.empty[Profile]())
+
+  private def newTempWarehouse(): String = {
+    val dir = Files.createTempDirectory("sparky-warehouse-")
+    if (!sys.props.get("sparky.keepTestDirs").contains("true") && !sys.env.get("SPARKY_KEEP_TEST_DIRS").contains("true"))
+      Runtime.getRuntime.addShutdownHook(new Thread(() => deleteRecursively(dir)))
+    dir.toUri.toString
+  }
+
+  private def deleteRecursively(p: Path): Unit =
+    if (Files.exists(p)) {
+      val s = Files.walk(p)
+      try s.sorted(java.util.Comparator.reverseOrder()).forEach(f => Files.deleteIfExists(f))
+      finally s.close()
+    }
+
   final class Builder private[SparkySession] {
     private var profile: Profile             = SparkyProfiles.planRewrites()
     private var appName                      = "sparky"
     private var extraConfigs                 = Map.empty[String, String]
+    private var extensionsCallbacks          = Vector.empty[SparkSessionExtensions => Unit]
 
     /** The profile to run; default `SparkyProfiles.planRewrites()`. */
     def profile(p: Profile): Builder = { profile = p; this }
@@ -64,12 +85,20 @@ object SparkySession {
 
     def config(settings: java.util.Map[String, String]): Builder = config(settings.asScala.toMap)
 
+    /** Drop-in parity with `SparkSession.Builder.config(java.util.Map[String, Any])`. */
+    def configMap(settings: java.util.Map[String, AnyRef]): Builder =
+      config(settings.asScala.map { case (k, v) => k -> String.valueOf(v) }.toMap)
+
+    /** Drop-in parity with `SparkSession.Builder.withExtensions`. */
+    def withExtensions(f: SparkSessionExtensions => Unit): Builder = { extensionsCallbacks :+= f; this }
+
     /**
      * The JVM's session, created on the first call. Thread-safe: callers on several threads (e.g.
      * test suites running at the same time) get the same SparkContext instead of racing to build two.
      */
     def getOrCreate(): SparkSession = SparkySession.synchronized {
-      SparkSession.getDefaultSession.foreach { existing =>
+      val existingSession = SparkSession.getDefaultSession.filterNot(_.sparkContext.isStopped)
+      existingSession.foreach { existing =>
         if (!profile.isActiveIn(existing)) {
           val running = profileOf(existing).map(_.toString).getOrElse("no Sparky profile")
           throw new IllegalStateException(
@@ -79,24 +108,37 @@ object SparkySession {
       }
       var options = Map("spark.app.name" -> appName)
       if (!profile.settings.contains("spark.master")) options += "spark.master" -> "local[1]"
-      options += "spark.sql.warehouse.dir" -> Files.createTempDirectory("sparky-warehouse").toUri.toString
       options = SparkConfGroups.merge(SparkConfGroups.merge(options, profile.settings), extraConfigs)
+      if (existingSession.isEmpty && !options.contains("spark.sql.warehouse.dir")) {
+        options += "spark.sql.warehouse.dir" -> newTempWarehouse()
+      }
       // The session builder adopts a running SparkContext, so create the inline-capable one first
       // with every setting (static SQL settings such as spark.sql.extensions are read from it).
-      if (profile.needsInlineContext && SparkSession.getDefaultSession.isEmpty && SparkInternals.activeContext.isEmpty) {
-        new InlineSparkContext(new SparkConf().setAll(options))
+      val createdInline: Option[InlineSparkContext] =
+        if (profile.needsInlineContext && existingSession.isEmpty && SparkInternals.activeContext.isEmpty) {
+          Some(new InlineSparkContext(new SparkConf().setAll(options)))
+        } else None
+      try {
+        val b = SparkSession.builder()
+        options.foreach { case (k, v) => b.config(k, v) }
+        extensionsCallbacks.foreach(b.withExtensions)
+        // The rules come from SparkyExtensions, which Spark loads through ServiceLoader.
+        val session = b.getOrCreate()
+        val needsExtensions =
+          options.get(SparkyConf.SingleStageEnabled).exists(_.equalsIgnoreCase("true")) ||
+            options.get(SparkyConf.TypedArrayFixEnabled).exists(_.equalsIgnoreCase("true"))
+        if (needsExtensions && !SparkyExtensions.isInstalled(session)) {
+          throw new IllegalStateException(
+            "sparky: SparkyExtensions were not loaded into the session; is META-INF/services/" +
+              "org.apache.spark.sql.SparkSessionExtensionsProvider of sparky-core on the classpath (shaded jars " +
+              "must merge service files) and spark.sql.extensions.test.loadFromCp left at true?")
+        }
+        session
+      } catch {
+        case NonFatal(e) =>
+          createdInline.foreach(sc => try sc.stop() catch { case NonFatal(se) => e.addSuppressed(se) })
+          throw e
       }
-      val b = SparkSession.builder()
-      options.foreach { case (k, v) => b.config(k, v) }
-      // The rules come from SparkyExtensions, which Spark loads through ServiceLoader.
-      val session = b.getOrCreate()
-      if (profile.level.includes(ProfileLevel.PLAN_REWRITES) && !SparkyExtensions.isInstalled(session)) {
-        throw new IllegalStateException(
-          "sparky: SparkyExtensions were not loaded into the session; is META-INF/services/" +
-            "org.apache.spark.sql.SparkSessionExtensionsProvider of sparky-core on the classpath (shaded jars " +
-            "must merge service files) and spark.sql.extensions.test.loadFromCp left at true?")
-      }
-      session
     }
   }
 }

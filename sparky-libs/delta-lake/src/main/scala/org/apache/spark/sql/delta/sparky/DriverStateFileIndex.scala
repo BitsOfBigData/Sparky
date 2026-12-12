@@ -2,7 +2,7 @@ package org.apache.spark.sql.delta.sparky
 
 import org.apache.hadoop.fs.Path
 import org.apache.spark.sql.SparkSession
-import org.apache.spark.sql.catalyst.expressions.{And, AttributeReference, BoundReference, Expression, Predicate}
+import org.apache.spark.sql.catalyst.expressions.{And, AttributeReference, BoundReference, Expression, Predicate, SubqueryExpression}
 import org.apache.spark.sql.delta.actions.AddFile
 import org.apache.spark.sql.delta.files.TahoeFileIndexWithSnapshotDescriptor
 
@@ -20,24 +20,31 @@ class DriverStateFileIndex(
   extends TahoeFileIndexWithSnapshotDescriptor(spark, state.deltaLog, path, state) {
 
   override def matchingFiles(partitionFilters: Seq[Expression], dataFilters: Seq[Expression]): Seq[AddFile] = {
-    val filters = tablePartitionFilters ++ partitionFilters
-    if (filters.isEmpty || partitionSchema.isEmpty) state.files
+    val filters = (tablePartitionFilters ++ partitionFilters).filterNot(SubqueryExpression.hasSubquery)
+    if (filters.isEmpty) state.files
     else {
       val resolver = spark.sessionState.conf.resolver
       val fields = partitionSchema.fields
-      val bound = filters.reduceLeft(And).transform {
-        case a: AttributeReference =>
-          val i = fields.indexWhere(f => resolver(f.name, a.name))
-          if (i < 0) throw new IllegalStateException(s"nano: partition filter on non-partition column ${a.name}")
-          BoundReference(i, fields(i).dataType, fields(i).nullable)
+      val evaluable = filters.filter { f =>
+        f.references.forall(a => fields.exists(field => resolver(field.name, a.name)))
       }
-      val predicate = Predicate.createInterpreted(bound)
-      predicate.initialize(0)
-      state.files.filter(f => predicate.eval(getPartitionValuesRow(f.partitionValues)))
+      if (evaluable.isEmpty) state.files
+      else {
+        val bound = evaluable.reduceLeft(And).transform {
+          case a: AttributeReference =>
+            val i = fields.indexWhere(f => resolver(f.name, a.name))
+            if (i < 0) throw new IllegalStateException(s"sparky: partition filter on non-partition column ${a.name}")
+            BoundReference(i, fields(i).dataType, fields(i).nullable)
+        }
+        val predicate = Predicate.createInterpreted(bound)
+        predicate.initialize(0)
+        state.files.filter(f => predicate.eval(getPartitionValuesRow(f.partitionValues)))
+      }
     }
   }
 
-  override def inputFiles: Array[String] = state.files.map(f => absolutePath(f.path).toString).toArray
+  override def inputFiles: Array[String] =
+    matchingFiles(Nil, Nil).map(f => absolutePath(f.path).toString).toArray
   override def refresh(): Unit = {}
   override def sizeInBytes: Long = state.sizeInBytes
 

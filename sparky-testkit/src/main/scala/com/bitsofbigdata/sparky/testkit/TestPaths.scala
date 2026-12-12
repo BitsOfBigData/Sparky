@@ -12,14 +12,47 @@ import java.util.concurrent.atomic.AtomicLong
  * `-Dsparky.storage=s3` (the session then needs [[TestStorage.sparkSettings]]; [[SparkyTestSession]]
  * adds them).
  */
+/**
+ * Scoped path factory for one test (injected into `@SparkyTest` methods or passed via
+ * `withSparkyTest`): prefixes generated paths and table names with the test's scope while keeping
+ * every location globally unique across the JVM.
+ */
+final class SparkyPaths private[testkit] (prefix: String) {
+  private def cleanPrefix: String = prefix.replaceAll("[^a-zA-Z0-9_-]", "_").take(32)
+
+  /** A fresh location named after `name` (not created). */
+  def newPath(name: String): String =
+    if (prefix.isEmpty) TestPaths.newPath(name) else TestPaths.newPath(s"$cleanPrefix-$name")
+
+  def newPath(): String = newPath("t")
+
+  /** A fresh local directory (created), whatever the storage. */
+  def newLocalDir(name: String): Path =
+    if (prefix.isEmpty) TestPaths.newLocalDir(name) else TestPaths.newLocalDir(s"$cleanPrefix-$name")
+
+  /** A fresh catalog-safe table name. */
+  def newTableName(prefix: String): String = {
+    val safe = if (this.prefix.isEmpty) prefix else s"${this.prefix.replaceAll("[^a-zA-Z0-9_]", "_").take(24)}_$prefix"
+    TestPaths.newTableName(safe)
+  }
+
+  def newTableName(): String = newTableName("t")
+}
+
 object TestPaths {
 
   private val counter = new AtomicLong()
 
+  /** Creates a scoped [[SparkyPaths]] instance (useful when passing per-test path factories). */
+  def scoped(prefix: String = ""): SparkyPaths = new SparkyPaths(prefix)
+
+  private def keepTestDirs: Boolean =
+    sys.props.get("sparky.keepTestDirs").orElse(sys.env.get("SPARKY_KEEP_TEST_DIRS")).exists(_.equalsIgnoreCase("true"))
+
   /** This JVM's local root directory for test data. */
   lazy val localRoot: Path = {
     val dir = Files.createTempDirectory("sparky-tests-")
-    if (!sys.props.get("sparky.keepTestDirs").contains("true"))
+    if (!keepTestDirs)
       Runtime.getRuntime.addShutdownHook(new Thread(() => deleteRecursively(dir)))
     dir
   }
