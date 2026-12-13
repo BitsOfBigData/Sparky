@@ -147,4 +147,15 @@ object SparkyTestkit {
   def deltaVersion(spark: SparkSession, path: String): Long = DeltaTesting.deltaVersion(spark, path)
   def deltaOperations(spark: SparkSession, path: String): Seq[String] = DeltaTesting.deltaOperations(spark, path)
   def lastOperationMetrics(spark: SparkSession, path: String): Map[String, String] = DeltaTesting.lastOperationMetrics(spark, path)
+
+  // Iceberg helpers (delegated to IcebergTesting so this object loads even without iceberg-spark-runtime)
+  def writeIceberg(df: DataFrame, table: String = TestPaths.newTableName("iceberg"), partitionBy: Seq[String] = Nil): String =
+    IcebergTesting.writeIceberg(df, table, partitionBy)
+  def appendIceberg(df: DataFrame, table: String): Unit = IcebergTesting.appendIceberg(df, table)
+  def emptyIcebergTable(spark: SparkSession, ddl: String, table: String = TestPaths.newTableName("iceberg"), partitionBy: Seq[String] = Nil): String =
+    IcebergTesting.emptyIcebergTable(spark, ddl, table, partitionBy)
+  def readIceberg(spark: SparkSession, table: String): DataFrame = IcebergTesting.readIceberg(spark, table)
+  def icebergSnapshots(spark: SparkSession, table: String): Seq[Long] = IcebergTesting.icebergSnapshots(spark, table)
+  def icebergOperations(spark: SparkSession, table: String): Seq[String] = IcebergTesting.icebergOperations(spark, table)
+  def lastSnapshotSummary(spark: SparkSession, table: String): Map[String, String] = IcebergTesting.lastSnapshotSummary(spark, table)
 }

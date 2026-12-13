@@ -7,7 +7,9 @@ package com.bitsofbigdata.sparky;
  */
 public enum SparkyComponents {
     /** Delta Lake: extension + catalog, commit/snapshot tuning, driver-side state and in-memory DML on {@code patchedEngine}. */
-    DELTA_LAKE("sparky-delta-lake");
+    DELTA_LAKE("sparky-delta-lake"),
+    /** Apache Iceberg: extension + catalog, planning/write tuning, driver-side optimizations and in-memory DML on {@code patchedEngine}. */
+    ICEBERG("sparky-iceberg");
 
     private final String artifact;
 

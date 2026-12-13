@@ -112,6 +112,7 @@ object SparkySession {
       if (existingSession.isEmpty && !options.contains("spark.sql.warehouse.dir")) {
         options += "spark.sql.warehouse.dir" -> newTempWarehouse()
       }
+      options = profile.components.foldLeft(options)((opts, c) => ComponentSupport(c).adjustOptions(opts))
       // The session builder adopts a running SparkContext, so create the inline-capable one first
       // with every setting (static SQL settings such as spark.sql.extensions are read from it).
       val createdInline: Option[InlineSparkContext] =

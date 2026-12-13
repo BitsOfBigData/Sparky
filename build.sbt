@@ -8,14 +8,19 @@ ThisBuild / exportJars   := true
 lazy val sparkVersion          = "4.2.0"
 lazy val sparkLine             = sparkVersion.split('.').take(2).mkString(".") // in artifactIds: sparky-core-spark_4.2
 lazy val deltaVersion          = "4.4.1"
+// Apache Iceberg's Spark 4.2 runtime ships in 1.13.0 (currently published to Apache Snapshots).
+lazy val icebergVersion        = "1.13.0-SNAPSHOT"
 lazy val scalaTestVersion      = "3.2.20"
 lazy val hadoopVersion         = "3.5.0" // Spark 4.2.0's Hadoop
 lazy val testcontainersVersion = "2.0.5"
 lazy val junitVersion          = "6.1.3"
 lazy val kafkaVersion          = "3.9.2" // Spark 4.2.0's kafka-clients
 
+ThisBuild / resolvers += "Apache Snapshots" at "https://repository.apache.org/content/repositories/snapshots"
+
 lazy val sparkSql       = "org.apache.spark"   %% "spark-sql"       % sparkVersion
 lazy val delta          = "io.delta"           %% s"delta-spark_$sparkLine" % deltaVersion
+lazy val iceberg        = "org.apache.iceberg" %% s"iceberg-spark-runtime-$sparkLine" % icebergVersion
 lazy val hadoopAws      = "org.apache.hadoop"  %  "hadoop-aws"      % hadoopVersion
 lazy val testcontainers = "org.testcontainers" %  "testcontainers"  % testcontainersVersion
 lazy val junitApi       = "org.junit.jupiter"  %  "junit-jupiter-api" % junitVersion
@@ -56,7 +61,8 @@ lazy val commonSettings = Seq(
 // signed (sbt-pgp, key passphrase from PGP_PASSPHRASE), staged locally and released with sbt's
 // built-in Central Portal support (sonaRelease; credentials from SONATYPE_USERNAME/SONATYPE_PASSWORD).
 ThisBuild / homepage := Some(url("https://sparky.bitsofbigdata.com"))
-ThisBuild / description := "Fast Apache Spark and Delta Lake for tests"
+ThisBuild / description := "Fast Apache Spark, Delta Lake and Iceberg for tests"
+ThisBuild / pomIncludeRepository := { _ => false }
 ThisBuild / licenses := Seq("FSL-1.1-ALv2" -> url("https://fsl.software/FSL-1.1-ALv2.template.md"))
 ThisBuild / developers := List(
   Developer("kwojcik", "Kamil Wójcik", "kwojcik@bitsofbigdata.com", url("https://bitsofbigdata.com")))
@@ -107,6 +113,17 @@ lazy val sparkyDeltaLake = (project in file("sparky-libs/delta-lake"))
     isolatedSuites("DeltaBugfixesSpec")
   )
 
+// Component ICEBERG.
+lazy val sparkyIceberg = (project in file("sparky-libs/iceberg"))
+  .dependsOn(sparkyCore)
+  .settings(
+    commonSettings,
+    publishedModule,
+    name := "sparky-iceberg",
+    libraryDependencies ++= Seq(sparkSql % Provided, iceberg % Provided),
+    isolatedSuites("IcebergOptimizationsSpec")
+  )
+
 // SparkyExtensions.InMemoryKafka: in-memory Kafka (Producer, Consumer, Admin on one in-JVM store),
 // plus Spark's format("kafka") on it when kafka.bootstrap.servers names an in-memory broker.
 // The clients need no Spark; everything is the consumer's (Provided).
@@ -126,7 +143,7 @@ lazy val sparkyKafka = (project in file("sparky-libs/kafka"))
 // Spark, Delta, hadoop-aws, testcontainers and JUnit are the consumer's (Provided); Delta and S3 are
 // optional at runtime. No dependency on a test framework (JUnit only for testkit.junit).
 lazy val sparkyTestkit = (project in file("sparky-testkit"))
-  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyKafka % Test)
+  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka % Test)
   .settings(
     commonSettings,
     publishedModule,
@@ -145,5 +162,5 @@ lazy val sparkyTestkit = (project in file("sparky-testkit"))
 
 
 lazy val root = (project in file("."))
-  .aggregate(sparkyCore, sparkyDeltaLake, sparkyKafka, sparkyTestkit)
+  .aggregate(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit)
   .settings(name := "sparky", publish / skip := true)

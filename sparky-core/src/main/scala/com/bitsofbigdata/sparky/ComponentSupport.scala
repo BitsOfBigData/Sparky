@@ -16,6 +16,9 @@ trait ComponentSupport {
 
   /** Fails with a readable message when the library itself is missing from the classpath. */
   def checkClasspath(): Unit = ()
+
+  /** Adjusts resolved session options before the session is built (e.g. defaulting catalog warehouse). */
+  def adjustOptions(options: Map[String, String]): Map[String, String] = options
 }
 
 object ComponentSupport {

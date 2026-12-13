@@ -117,8 +117,13 @@ public final class SparkyExtension implements BeforeEachCallback, AfterEachCallb
     private static Profile resolveProfile(SparkyTest cfg) {
         if (cfg == null) return SparkyTestSession.defaultProfile();
         SparkyComponents[] components = cfg.components();
-        if (components.length == 0 && SparkyTestSession.deltaAvailable()) {
-            return SparkyProfiles.of(cfg.profile(), SparkyComponents.DELTA_LAKE);
+        if (components.length == 0) {
+            if (SparkyTestSession.deltaAvailable()) {
+                return SparkyProfiles.of(cfg.profile(), SparkyComponents.DELTA_LAKE);
+            }
+            if (SparkyTestSession.icebergAvailable()) {
+                return SparkyProfiles.of(cfg.profile(), SparkyComponents.ICEBERG);
+            }
         }
         return SparkyProfiles.of(cfg.profile(), components);
     }

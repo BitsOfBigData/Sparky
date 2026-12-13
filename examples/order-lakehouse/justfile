@@ -1,0 +1,79 @@
+# order-lakehouse tasks. Tests run on Sparky's in-memory Kafka + Apache Iceberg (no Docker).
+# Sparky comes from the repository's sources (../..); SPARKY=published uses ~/.m2.
+
+export PATH := env("HOME") / ".local/bin" + ":" + env("PATH")
+
+all_profiles := "stock singleNodeConfig planRewrites patchedEngine"
+
+default:
+    @just --list
+
+# run all tests (default profile: planRewrites + ICEBERG)
+test:
+    sbt test </dev/null
+
+# run tests with a specific profile: stock, singleNodeConfig, planRewrites, patchedEngine
+test-profile profile:
+    SPARKY_PROFILE={{profile}} sbt test </dev/null
+
+# run tests sequentially (useful for benchmarking sequential vs parallel)
+test-seq profile="patchedEngine":
+    ORDER_LAKEHOUSE_PARALLEL=false SPARKY_PROFILE={{profile}} sbt test </dev/null
+
+# run a single spec or pattern
+test-only pattern:
+    sbt "testOnly {{pattern}}" </dev/null
+
+clean:
+    sbt clean </dev/null
+
+# run across all profiles (both core-only and with sparky-iceberg) and print summary table
+run-test-allprofiles profiles=all_profiles:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    logdir=target/test-profiles
+    mkdir -p "$logdir"
+    rows=()
+    failed=0
+
+    run_one() {
+      local label=$1
+      local profile=$2
+      local tuning=$3
+      local parallel=$4
+      local log="$logdir/${label}.log"
+      echo "=== $label (profile=$profile icebergTuning=$tuning parallel=$parallel)"
+      local start
+      start=$(date +%s)
+      SPARKY_PROFILE=$profile SPARKY_ICEBERG_TUNING=$tuning ORDER_LAKEHOUSE_PARALLEL=$parallel sbt test </dev/null 2>&1 | tee "$log"
+      local status=${PIPESTATUS[0]}
+      local wall=$(( $(date +%s) - start ))
+
+      local plain
+      plain=$(sed 's/\x1b\[[0-9;]*m//g' "$log")
+      local counts
+      counts=$(grep -o 'Tests: succeeded [0-9]*, failed [0-9]*' <<<"$plain" | tail -1 |
+        sed -E 's/Tests: succeeded ([0-9]+), failed ([0-9]+)/\1\/\2/')
+      local testtime
+      testtime=$(grep -o 'Run completed in [^.]*' <<<"$plain" | tail -1 |
+        sed -E 's/Run completed in //; s/ hours?/h/; s/ minutes?/m/; s/ milliseconds?/ms/; s/ seconds?/s/; s/,//g')
+
+      local result=ok
+      if (( status != 0 )); then result="FAILED (exit $status)"; failed=1; fi
+      rows+=("| $label | ${counts:--} | ${testtime:--} | $((wall / 60))m $((wall % 60))s | $result |")
+    }
+
+    for profile in {{profiles}}; do
+      if [[ "$profile" == "stock" ]]; then
+        run_one "stock" "stock" "false" "${ORDER_LAKEHOUSE_PARALLEL:-true}"
+      else
+        run_one "${profile}-core" "$profile" "false" "${ORDER_LAKEHOUSE_PARALLEL:-true}"
+        run_one "${profile}-iceberg" "$profile" "true" "${ORDER_LAKEHOUSE_PARALLEL:-true}"
+      fi
+    done
+
+    echo
+    echo "| setup | tests passed/failed | sbt test time | wall time | result |"
+    echo "|---|---|---|---|---|"
+    printf '%s\n' "${rows[@]}"
+    exit $failed
