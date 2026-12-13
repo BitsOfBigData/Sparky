@@ -7,7 +7,6 @@ nano-spark (one code base, one API).
 |---|---|
 | Spark | 4.2.0 (Scala 2.13.18) |
 | Delta Lake | 4.4.1 |
-| Apache Iceberg | 1.13.0-SNAPSHOT (`iceberg-spark-runtime-4.2_2.13`, Apache Snapshots) |
 | Build | sbt 1.13, JDK 21 for forked tests/runs |
 
 ## Usage
@@ -43,8 +42,7 @@ Each level contains the previous one.
 | `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
 | *(roadmap)* native engine | own engine with a Java-Streams-like API, not a SparkSession | |
 
-Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`) and
-`ICEBERG` (module `sparky-iceberg`). Two parts of
+Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`). Two parts of
 `singleNodeConfig` are code, not settings: `TypedArrayFix` (Spark 4.2 bug with interpreted
 deserializers) and the fork-free local file system; drop them with `profile.without("codegen", "local-fs")`.
 
@@ -58,9 +56,8 @@ prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the 
 |---|---|---|
 | `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
-| `sparky-libs/iceberg` | yes | component `ICEBERG` (driver-side snapshot cache, in-memory DML &amp; writes on `patchedEngine`) |
 | `sparky-libs/kafka` | yes | `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
-| `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `IcebergTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyIceberg`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
+| `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
 | `examples/*` | no | own sbt builds, not part of the main build |
 
 ## Build and test
@@ -81,10 +78,6 @@ Sparky from this repository's sources (the main build does not know about them):
 - [`examples/iot-analytics`](examples/iot-analytics/README.md): Kafka → per-meter stats (Spark
   state) → Kafka; its tests run Spark's own `format("kafka")` on Sparky's in-memory Kafka, a broker
   per test, suites in parallel, no Docker (`cd examples/iot-analytics && just test`).
-- [`examples/order-lakehouse`](examples/order-lakehouse/README.md): Kafka → 5 Apache Iceberg tables
-  (hidden partitioning, `MERGE INTO`, `DELETE`, time travel), 22 streaming integration tests on
-  `sparky-iceberg` + `sparky-kafka` + `sparky-testkit`, parallel by default, no Docker
-  (`cd examples/order-lakehouse && just test`, `just run-test-allprofiles`).
 
 ## Docs
 

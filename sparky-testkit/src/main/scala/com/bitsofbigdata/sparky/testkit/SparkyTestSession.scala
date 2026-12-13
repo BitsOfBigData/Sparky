@@ -7,7 +7,6 @@ import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.{Profile, SparkConfGroups, SparkyComponents, SparkyProfiles, SparkySession}
 import com.bitsofbigdata.sparky.delta.DeltaConfGroups
-import com.bitsofbigdata.sparky.iceberg.IcebergConfGroups
 import org.apache.spark.sql.SparkSession
 
 /**
@@ -44,18 +43,9 @@ object SparkyTestSession {
     try { Class.forName(DeltaConfGroups.DeltaExtension, false, getClass.getClassLoader); true }
     catch { case NonFatal(_) | _: LinkageError => false }
 
-  lazy val icebergAvailable: Boolean =
-    try { Class.forName(IcebergConfGroups.IcebergExtension, false, getClass.getClassLoader); true }
-    catch { case NonFatal(_) | _: LinkageError => false }
-
-  /** Default components detected from the classpath when not overridden via `-Dsparky.components`. */
-  def defaultComponents: Seq[SparkyComponents] =
-    if (deltaAvailable) Seq(SparkyComponents.DELTA_LAKE)
-    else if (icebergAvailable) Seq(SparkyComponents.ICEBERG)
-    else Nil
-
-  /** `planRewrites`, with `DELTA_LAKE` or `ICEBERG` when its runtime is on the classpath. */
-  def defaultProfile: Profile = SparkyProfiles.planRewrites(defaultComponents: _*)
+  /** `planRewrites`, with `DELTA_LAKE` when delta-spark is on the classpath. */
+  def defaultProfile: Profile =
+    if (deltaAvailable) SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE) else SparkyProfiles.planRewrites()
 
   private def propOrEnv(prop: String, env: String): Option[String] =
     sys.props.get(prop).orElse(sys.env.get(env)).map(_.trim).filter(_.nonEmpty)
@@ -74,7 +64,7 @@ object SparkyTestSession {
   def profileNamed(name: String): Profile = {
     val components = sys.props.get(ComponentsProperty)
       .orElse(sys.env.get(ComponentsEnvVar))
-      .getOrElse(defaultComponents.map(_.name).mkString(","))
+      .getOrElse(if (deltaAvailable) SparkyComponents.DELTA_LAKE.name else "")
     SparkyProfiles.fromName(name, components)
   }
 
@@ -145,18 +135,11 @@ object SparkyTestSession {
       DeltaConfGroups.assertNoTestingFlags()
       SparkySession.builder().profile(p).appName("sparky-testkit").config(conf).getOrCreate()
     case None =>
-      val stockWh = TestPaths.newLocalDir("stock-warehouse").toUri.toString
       val b = SparkSession.builder().appName("sparky-testkit-stock").master("local[*]")
-        .config("spark.sql.warehouse.dir", stockWh)
-      val requestedComps = sys.props.get(ComponentsProperty).orElse(sys.env.get(ComponentsEnvVar))
-        .map(_.split(',').map(_.trim.toUpperCase(java.util.Locale.ROOT)).filter(_.nonEmpty).toSet)
-      val useIceberg = requestedComps.map(_.contains(SparkyComponents.ICEBERG.name)).getOrElse(icebergAvailable && !deltaAvailable)
-      val useDelta = requestedComps.map(_.contains(SparkyComponents.DELTA_LAKE.name)).getOrElse(deltaAvailable && !useIceberg)
-      val wiring =
-        if (useIceberg) IcebergConfGroups.wiring.settings + ("spark.sql.catalog.spark_catalog.warehouse" -> stockWh)
-        else if (useDelta) DeltaConfGroups.wiring.settings
-        else Map.empty[String, String]
-      val merged = SparkConfGroups.merge(wiring, conf)
+        .config("spark.sql.warehouse.dir", TestPaths.newLocalDir("stock-warehouse").toUri.toString)
+      val merged =
+        if (deltaAvailable) SparkConfGroups.merge(DeltaConfGroups.wiring.settings, conf)
+        else conf
       merged.foreach { case (k, v) => b.config(k, v) }
       b.getOrCreate()
   }
