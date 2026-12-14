@@ -99,7 +99,7 @@ lazy val sparkyCore = (project in file("sparky-core"))
     Compile / mainClass := Some("com.bitsofbigdata.sparky.PrintJavaOptions"),
     run / javaOptions := Nil,
     // Activation through JVM options needs a fresh JVM (no SparkContext yet).
-    isolatedSuites("AutoActivationSpec", "InertExtensionsSpec")
+    isolatedSuites("AutoActivationSpec", "InertExtensionsSpec", "FastRuleExecSpec")
   )
 
 // Component DELTA_LAKE.

@@ -151,6 +151,15 @@ object SparkySession {
         extensionsCallbacks.foreach(b.withExtensions)
         // The rules come from SparkyExtensions, which Spark loads through ServiceLoader.
         val session = b.getOrCreate()
+        val wantsFastRuleExec =
+          options.get(SparkyConf.FastRuleExecEnabled).exists(_.equalsIgnoreCase("true"))
+        if (wantsFastRuleExec) {
+          session match {
+            case classic: org.apache.spark.sql.classic.SparkSession =>
+              org.apache.spark.sql.internal.SparkyFastSessionStateInstaller.install(classic)
+            case _ =>
+          }
+        }
         val needsExtensions =
           options.get(SparkyConf.SingleStageEnabled).exists(_.equalsIgnoreCase("true")) ||
             options.get(SparkyConf.TypedArrayFixEnabled).exists(_.equalsIgnoreCase("true"))

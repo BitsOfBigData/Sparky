@@ -125,8 +125,14 @@ object SparkConfGroups {
    */
   val inline: ConfGroup = ConfGroup("inline", Map(SparkyConf.InlineEnabled -> "true"))
 
+  /**
+   * Profile `patchedEngine` adds this: metrics-free `RuleExecutor` loop in Analyzer and Optimizer
+   * when plan-change validation is off.
+   */
+  val fastRuleExec: ConfGroup = ConfGroup("fast-rule-exec", Map(SparkyConf.FastRuleExecEnabled -> "true"))
+
   /** Every group a profile can contain (for lookups by name). */
-  lazy val known: Seq[ConfGroup] = singleNode ++ Seq(singleStage, inline, singlePassAnalyzer)
+  lazy val known: Seq[ConfGroup] = singleNode ++ Seq(singleStage, inline, fastRuleExec, singlePassAnalyzer)
 
   /**
    * Opt-in, NOT part of any profile: Spark 4.2's single-pass analyzer, used only for plans it fully

@@ -59,7 +59,7 @@ object SparkyProfiles {
   private def coreGroups(level: ProfileLevel): Seq[ConfGroup] =
     SparkConfGroups.singleNode ++
       (if (level.includes(ProfileLevel.PLAN_REWRITES)) Seq(SparkConfGroups.singleStage) else Nil) ++
-      (if (level.includes(ProfileLevel.PATCHED_ENGINE)) Seq(SparkConfGroups.inline) else Nil)
+      (if (level.includes(ProfileLevel.PATCHED_ENGINE)) Seq(SparkConfGroups.inline, SparkConfGroups.fastRuleExec) else Nil)
 
   private def build(level: ProfileLevel, components: Seq[SparkyComponents]): Profile = {
     val distinct = components.distinct

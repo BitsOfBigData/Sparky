@@ -30,6 +30,8 @@ object SparkyConf {
   val PythonLocalRelationMaxRows  = "spark.sparky.python.localRelation.maxRows"
   /** Maximum pickled byte size for PySpark `createDataFrame` → `LocalRelation` fast-path; default `4194304` (4 MiB). */
   val PythonLocalRelationMaxBytes = "spark.sparky.python.localRelation.maxBytes"
+  /** Metrics-free `RuleExecutor` loop for Analyzer and Optimizer (`patchedEngine`); default `false`. */
+  val FastRuleExecEnabled         = "spark.sparky.fastRuleExec.enabled"
 
   def singleStageEnabled(conf: SQLConf): Boolean =
     conf.getConfString(SingleStageEnabled, "false").toBoolean
@@ -39,4 +41,7 @@ object SparkyConf {
 
   def strict(conf: SQLConf): Boolean =
     conf.getConfString(Strict, "false").toBoolean
+
+  def fastRuleExecEnabled(conf: SQLConf): Boolean =
+    conf.getConfString(FastRuleExecEnabled, "false").equalsIgnoreCase("true")
 }
