@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py-delta-streaming"
+version = "0.1.0"
+description = "Realistic Structured Streaming + foreachBatch + Delta Lake payment ledger example tested with Sparky for PySpark."
+requires-python = ">=3.10"
+dependencies = [
+    "pyspark>=4.2.0,<4.3.0",
+    "delta-spark>=4.4.0,<4.5.0",
+    "pandas>=2.2,<3",
+    "pyarrow>=18.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=7.0",
+    "sparky-pyspark",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

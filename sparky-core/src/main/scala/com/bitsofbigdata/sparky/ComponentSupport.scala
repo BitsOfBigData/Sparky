@@ -23,8 +23,11 @@ trait ComponentSupport {
 
 object ComponentSupport {
 
-  private lazy val loaded: Map[SparkyComponents, ComponentSupport] =
-    ServiceLoader.load(classOf[ComponentSupport], getClass.getClassLoader).asScala.map(s => s.component -> s).toMap
+  private def loader: ClassLoader =
+    Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
+
+  private def loaded: Map[SparkyComponents, ComponentSupport] =
+    ServiceLoader.load(classOf[ComponentSupport], loader).asScala.map(s => s.component -> s).toMap
 
   def apply(component: SparkyComponents): ComponentSupport = {
     val support = loaded.getOrElse(component, throw new IllegalStateException(

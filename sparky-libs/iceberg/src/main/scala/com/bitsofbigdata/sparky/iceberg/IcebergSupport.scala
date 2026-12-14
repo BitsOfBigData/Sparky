@@ -10,13 +10,15 @@ class IcebergSupport extends ComponentSupport {
   override def groups(level: ProfileLevel): Seq[ConfGroup] =
     IcebergConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
 
-  override def checkClasspath(): Unit =
-    try Class.forName(IcebergConfGroups.IcebergExtension, false, getClass.getClassLoader)
+  override def checkClasspath(): Unit = {
+    val cl = Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
+    try Class.forName(IcebergConfGroups.IcebergExtension, false, cl)
     catch {
       case _: ClassNotFoundException =>
         throw new IllegalStateException(
           "sparky: ICEBERG needs org.apache.iceberg:iceberg-spark-runtime on the classpath (sparky-iceberg declares it Provided)")
     }
+  }
 
   override def adjustOptions(options: Map[String, String]): Map[String, String] = {
     val whKey = "spark.sql.catalog.spark_catalog.warehouse"

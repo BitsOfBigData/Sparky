@@ -24,6 +24,12 @@ object SparkyConf {
    * the SparkConf; default `true` on an [[InlineSparkContext]].
    */
   val InlineEnabled      = "spark.sparky.inline.enabled"
+  /** Convert small PySpark `createDataFrame` local inputs into JVM `LocalRelation`s; default `false` on stock/`singleNodeConfig`, `true` on `planRewrites`/`patchedEngine`. */
+  val PythonLocalRelationEnabled  = "spark.sparky.python.localRelation.enabled"
+  /** Maximum row count for PySpark `createDataFrame` → `LocalRelation` fast-path; default `10000`. */
+  val PythonLocalRelationMaxRows  = "spark.sparky.python.localRelation.maxRows"
+  /** Maximum pickled byte size for PySpark `createDataFrame` → `LocalRelation` fast-path; default `4194304` (4 MiB). */
+  val PythonLocalRelationMaxBytes = "spark.sparky.python.localRelation.maxBytes"
 
   def singleStageEnabled(conf: SQLConf): Boolean =
     conf.getConfString(SingleStageEnabled, "false").toBoolean

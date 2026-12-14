@@ -16,7 +16,8 @@ class SparkyKafkaSparkExtensions extends SparkSessionExtensionsProvider {
 
 object SparkyKafkaSparkExtensions {
 
-  private def loader: ClassLoader = getClass.getClassLoader
+  private def loader: ClassLoader =
+    Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
 
   lazy val connectorPresent: Boolean =
     try { Class.forName("org.apache.spark.sql.kafka010.KafkaSourceProvider", false, loader); true }

@@ -1,0 +1,50 @@
+"""Optional pytest plugin for Sparky.
+
+Deliberately does NOT register a fixture named `spark` (so it never collides with or gets
+silently shadowed by a repository's own `conftest.py` `spark` fixture).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Iterator, Optional
+
+import pytest
+
+from .kafka import InMemoryKafka, KafkaBroker
+from .session import PROFILE_ENV_VAR, normalize_profile
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("sparky", "Sparky fast PySpark testing")
+    group.addoption(
+        "--sparky-profile",
+        action="store",
+        default=None,
+        help="Override Sparky profile: stock | singleNodeConfig | planRewrites | patchedEngine",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    cli_profile: Optional[str] = config.getoption("--sparky-profile", default=None)
+    if cli_profile:
+        os.environ[PROFILE_ENV_VAR] = normalize_profile(cli_profile)
+
+
+@pytest.fixture(scope="session")
+def sparky_profile(request: pytest.FixtureRequest) -> str:
+    cli = request.config.getoption("--sparky-profile", default=None)
+    if cli:
+        return normalize_profile(cli)
+    env = os.environ.get(PROFILE_ENV_VAR, "").strip()
+    return normalize_profile(env) if env else "planRewrites"
+
+
+@pytest.fixture
+def sparky_kafka(spark) -> Iterator[KafkaBroker]:
+    """Isolated per-test in-memory Kafka broker; requires a `spark` fixture in scope."""
+    broker = InMemoryKafka.new_broker(spark)
+    try:
+        yield broker
+    finally:
+        broker.close()

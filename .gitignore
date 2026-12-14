@@ -9,3 +9,11 @@ target/
 spark-warehouse/
 metastore_db/
 derby.log
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+sparky-python/src/sparky_pyspark/jars/
+sparky-python/dist/
+sparky-python/build/

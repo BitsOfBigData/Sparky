@@ -17,8 +17,9 @@ private[sparky] object SparkyLibraries {
   def version: String = Option(getClass.getPackage).flatMap(p => Option(p.getImplementationVersion)).getOrElse("<sparky version>")
 
   def load[T](api: Class[T], feature: String, module: String, needs: String = ""): T = {
+    val cl = Option(Thread.currentThread().getContextClassLoader).getOrElse(api.getClassLoader)
     val found =
-      try ServiceLoader.load(api, api.getClassLoader).iterator().asScala.toList
+      try ServiceLoader.load(api, cl).iterator().asScala.toList
       catch {
         case e: java.util.ServiceConfigurationError => throw new IllegalStateException(missingDependency(feature, module, needs), e)
         case e: LinkageError                        => throw new IllegalStateException(missingDependency(feature, module, needs), e)

@@ -40,12 +40,15 @@ object SparkyTestSession {
     "spark.ui.enabled"           -> "false"
   )
 
-  lazy val deltaAvailable: Boolean =
-    try { Class.forName(DeltaConfGroups.DeltaExtension, false, getClass.getClassLoader); true }
+  private def loader: ClassLoader =
+    Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
+
+  def deltaAvailable: Boolean =
+    try { Class.forName(DeltaConfGroups.DeltaExtension, false, loader); true }
     catch { case NonFatal(_) | _: LinkageError => false }
 
-  lazy val icebergAvailable: Boolean =
-    try { Class.forName(IcebergConfGroups.IcebergExtension, false, getClass.getClassLoader); true }
+  def icebergAvailable: Boolean =
+    try { Class.forName(IcebergConfGroups.IcebergExtension, false, loader); true }
     catch { case NonFatal(_) | _: LinkageError => false }
 
   /** Default components detected from the classpath when not overridden via `-Dsparky.components`. */
