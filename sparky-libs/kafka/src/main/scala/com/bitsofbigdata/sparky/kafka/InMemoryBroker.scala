@@ -1,14 +1,19 @@
 package com.bitsofbigdata.sparky.kafka
 
+import java.{util => ju}
+import java.util.UUID
+import java.util.concurrent.{CopyOnWriteArrayList, Future}
 import java.util.concurrent.atomic.AtomicLong
+import java.util.function.{Consumer => JConsumer}
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters._
+import scala.util.control.NonFatal
 
-import com.bitsofbigdata.sparky.KafkaBroker
+import com.bitsofbigdata.sparky.{KafkaBroker, KafkaTap, KafkaTapBuilder, KafkaTransaction}
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.consumer.{Consumer, ConsumerRecord, OffsetAndMetadata}
-import org.apache.kafka.clients.producer.{Producer, RecordMetadata}
+import org.apache.kafka.clients.producer.{Producer, ProducerRecord, RecordMetadata}
 import org.apache.kafka.common.{IsolationLevel, Node, PartitionInfo, TopicPartition, Uuid}
 import org.apache.kafka.common.errors.{InvalidPartitionsException, InvalidTopicException, ProducerFencedException, TopicExistsException, UnknownTopicOrPartitionException}
 import org.apache.kafka.common.header.Header
@@ -101,6 +106,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   val bootstrapServers: String = s"${InMemoryBroker.Scheme}$host:${InMemoryBroker.Port}"
 
   @volatile private var closed = false
+  private val activeTaps = new CopyOnWriteArrayList[AutoCloseable]()
 
   def checkOpen(): Unit =
     if (closed) throw new IllegalStateException(s"sparky-kafka: the in-memory broker $bootstrapServers was closed")
@@ -136,6 +142,13 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   }
 
   def createTopic(name: String): Unit = createTopic(name, settings.numPartitions)
+
+  def createTopics(names: String*): Unit = createTopics(names.asJava, settings.numPartitions)
+
+  def createTopics(names: ju.Collection[String], partitions: Int): Unit = synchronized {
+    checkOpen()
+    names.asScala.filter(n => n != null && n.nonEmpty).foreach(createTopic(_, partitions))
+  }
 
   /** Creates the topic; fails if it exists (Admin semantics). */
   def newTopic(name: String, partitions: Int, topicSettings: TopicSettings = TopicSettings.Default): Topic = synchronized {
@@ -419,6 +432,96 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   def sendBytes(topic: String, key: Array[Byte], value: Array[Byte]): RecordMetadata =
     append(topic, None, key, value, System.currentTimeMillis(), Array.empty, null, nextDirectRoundRobin(topic))
 
+  private def toByteRecord(r: ProducerRecord[String, String]): ProducerRecord[Array[Byte], Array[Byte]] =
+    new ProducerRecord[Array[Byte], Array[Byte]](
+      r.topic(), r.partition(), r.timestamp(), utf8(r.key()), utf8(r.value()), r.headers())
+
+  def sendAll(records: ProducerRecord[String, String]*): ju.List[RecordMetadata] =
+    sendAll(records.asJava)
+
+  def sendAll(records: ju.List[ProducerRecord[String, String]]): ju.List[RecordMetadata] =
+    sendAllBytes(records.asScala.map(toByteRecord).asJava)
+
+  def sendAll(topic: String, keyValues: ju.Map[String, String]): ju.List[RecordMetadata] = {
+    val recs = keyValues.entrySet().asScala.map(e => new ProducerRecord[String, String](topic, e.getKey, e.getValue)).toSeq
+    sendAll(recs.asJava)
+  }
+
+  def sendAllBytes(records: ju.List[ProducerRecord[Array[Byte], Array[Byte]]]): ju.List[RecordMetadata] = synchronized {
+    checkOpen()
+    val out = new ju.ArrayList[RecordMetadata](records.size())
+    val it = records.iterator()
+    while (it.hasNext) {
+      val r = it.next()
+      val ts = if (r.timestamp() != null) r.timestamp().longValue() else System.currentTimeMillis()
+      val part = Option(r.partition()).map(_.intValue())
+      val hdrs = if (r.headers() == null) Array.empty[Header] else r.headers().toArray
+      out.add(append(r.topic(), part, r.key(), r.value(), ts, hdrs, null, nextDirectRoundRobin(r.topic())))
+    }
+    out
+  }
+
+  def sendInTransaction(records: ProducerRecord[String, String]*): ju.List[RecordMetadata] =
+    sendInTransaction(records.asJava)
+
+  def sendInTransaction(records: ju.List[ProducerRecord[String, String]]): ju.List[RecordMetadata] = {
+    if (records.isEmpty) return ju.Collections.emptyList()
+    val futures = new ju.ArrayList[Future[RecordMetadata]](records.size())
+    inTransaction { tx =>
+      records.forEach(r => futures.add(tx.send(r)))
+    }
+    val out = new ju.ArrayList[RecordMetadata](futures.size())
+    futures.forEach(f => out.add(f.get()))
+    out
+  }
+
+  def inTransaction(action: JConsumer[KafkaTransaction]): Unit = {
+    checkOpen()
+    val txId = s"sparky-inmem-tx-${UUID.randomUUID()}"
+    val p = new InMemoryProducer[Array[Byte], Array[Byte]](
+      this, new ByteArraySerializer, new ByteArraySerializer, Map("transactional.id" -> txId))
+    try {
+      p.initTransactions()
+      p.beginTransaction()
+      var aborted = false
+      val handle = new KafkaTransaction {
+        override def send(record: ProducerRecord[String, String]): Future[RecordMetadata] =
+          p.send(toByteRecord(record))
+        override def sendBytes(record: ProducerRecord[Array[Byte], Array[Byte]]): Future[RecordMetadata] =
+          p.send(record)
+        override def abort(): Unit = aborted = true
+      }
+      try {
+        action.accept(handle)
+        if (aborted) p.abortTransaction()
+        else p.commitTransaction()
+      } catch {
+        case t: Throwable =>
+          try p.abortTransaction()
+          catch { case NonFatal(ae) => t.addSuppressed(ae) }
+          throw t
+      }
+    } finally {
+      p.close()
+    }
+  }
+
+  def watch(topics: String*): KafkaTap[String, String] =
+    watch().topics(topics: _*).start()
+
+  def watch(): KafkaTapBuilder[String, String] =
+    watch(new StringDeserializer, new StringDeserializer)
+
+  def watch[K, V](keyDeserializer: Deserializer[K], valueDeserializer: Deserializer[V]): KafkaTapBuilder[K, V] = {
+    checkOpen()
+    new PollingKafkaTapBuilder[K, V](
+      keyDeserializer,
+      valueDeserializer,
+      props => createConsumer[K, V](props),
+      tap => activeTaps.add(tap),
+      tap => activeTaps.remove(tap))
+  }
+
   /** Client settings naming another broker are a mistake: the client would not reach this one. */
   private def checkAddress(configs: Map[String, AnyRef]): Unit = {
     checkOpen()
@@ -464,11 +567,18 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
     notifyAll()
   }
 
-  def close(): Unit = synchronized {
-    if (!closed) {
-      Brokers.unregister(this)
-      reset()
-      closed = true
+  def close(): Unit = {
+    activeTaps.asScala.toSeq.foreach { tap =>
+      try tap.close()
+      catch { case NonFatal(_) => () }
+    }
+    activeTaps.clear()
+    synchronized {
+      if (!closed) {
+        Brokers.unregister(this)
+        reset()
+        closed = true
+      }
     }
   }
 

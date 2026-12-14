@@ -22,7 +22,8 @@ lazy val sparkSql       = "org.apache.spark"   %% "spark-sql"       % sparkVersi
 lazy val delta          = "io.delta"           %% s"delta-spark_$sparkLine" % deltaVersion
 lazy val iceberg        = "org.apache.iceberg" %% s"iceberg-spark-runtime-$sparkLine" % icebergVersion
 lazy val hadoopAws      = "org.apache.hadoop"  %  "hadoop-aws"      % hadoopVersion
-lazy val testcontainers = "org.testcontainers" %  "testcontainers"  % testcontainersVersion
+lazy val testcontainers      = "org.testcontainers" %  "testcontainers"       % testcontainersVersion
+lazy val testcontainersKafka = "org.testcontainers" %  "testcontainers-kafka" % testcontainersVersion
 lazy val junitApi       = "org.junit.jupiter"  %  "junit-jupiter-api" % junitVersion
 lazy val kafkaClients   = "org.apache.kafka"   %  "kafka-clients"   % kafkaVersion
 
@@ -133,8 +134,13 @@ lazy val sparkyKafka = (project in file("sparky-libs/kafka"))
     commonSettings,
     publishedModule,
     name := "sparky-kafka",
-    libraryDependencies ++= Seq(sparkSql % Provided, kafkaClients % Provided,
-      "org.apache.spark" %% "spark-sql-kafka-0-10" % sparkVersion % Provided)
+    libraryDependencies ++= Seq(
+      sparkSql % Provided,
+      kafkaClients % Provided,
+      "org.apache.spark" %% "spark-sql-kafka-0-10" % sparkVersion % Provided,
+      testcontainers % Provided,
+      testcontainersKafka % Provided
+    )
   )
 
 // Test helpers for consumers, each usable on its own in any test framework: DataFrame and job

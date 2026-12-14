@@ -63,7 +63,7 @@ prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the 
 | `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
 | `sparky-libs/iceberg` | yes | component `ICEBERG` (driver-side snapshot cache, in-memory DML &amp; writes on `patchedEngine`) |
-| `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`) and `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
+| `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`), `SparkyExtensions.dockerKafka()` (pre-tuned Docker Kafka + `KafkaTap` + batch/tx helpers), and `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
 | `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `IcebergTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyIceberg`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
 | `sparky-all` | yes | convenience empty-JAR aggregator pulling `core`, `delta-lake`, `iceberg`, `kafka`, and `testkit` in one dependency |
 | `examples/*` | no | own sbt builds, not part of the main build |

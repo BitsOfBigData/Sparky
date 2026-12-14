@@ -31,6 +31,17 @@ object SparkyExtensions {
     SparkyLibraries.load(classOf[SparkyKafka], "SparkyExtensions.InMemoryKafka", "sparky-kafka",
       needs = "kafka-clients (brought by spark-sql-kafka-0-10, or org.apache.kafka:kafka-clients)")
 
+  private lazy val _dockerKafka: SparkyDockerKafka =
+    SparkyLibraries.load(classOf[SparkyDockerKafka], "SparkyExtensions.dockerKafka()", "sparky-kafka",
+      needs = "kafka-clients (brought by spark-sql-kafka-0-10, or org.apache.kafka:kafka-clients)")
+
+  /**
+   * Pre-tuned real Kafka for tests (Docker via Testcontainers, or `connect(bootstrapServers)` to
+   * an already-running broker), returning the same [[KafkaBroker]] interface as [[InMemoryKafka]].
+   * Needs `sparky-kafka` (and `testcontainers-kafka` / `testcontainers` for Docker containers).
+   */
+  def dockerKafka(): SparkyDockerKafka = _dockerKafka
+
   def isInstalled(session: SparkSession): Boolean = session match {
     case classic: org.apache.spark.sql.classic.SparkSession =>
       classic.sessionState.columnarRules.contains(SparkyColumnarRule)
