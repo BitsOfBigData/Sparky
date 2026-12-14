@@ -25,9 +25,10 @@ Java: the same calls (`SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE)`
 
 **In existing tests** the smallest change is renaming the builder: `SparkSession.builder()` becomes
 `SparkySession.builder()`, the rest of the chain (master, settings) stays, and the default profile
-`planRewrites` gives the same results as plain Spark. Add `sparky-core` (with Delta Lake:
-`sparky-delta-lake` and the `DELTA_LAKE` component) as a test dependency. Specs, base classes and
-helpers stay as they are
+`planRewrites()` auto-detects available components (`DELTA_LAKE`, `ICEBERG`, `KAFKA`) from the
+classpath. Add `sparky-all` (one dependency pulling every module, with all Spark/Delta/Iceberg/Kafka
+dependencies `Provided`), or individual modules (`sparky-core`, `sparky-delta-lake`, `sparky-kafka`,
+`sparky-testkit`) as test dependencies. Specs, base classes and helpers stay as they are
 ([`examples/iot-hub`, package `plain`](examples/iot-hub/src/test/scala/com/bitsofbigdata/sparky/iothub/plain)). `sparky-testkit` is optional: independent helpers (DataFrame
 and job assertions, isolation of a shared session, fresh paths, Delta helpers, a shared session
 switchable with `-Dsparky.profile`) to pick from, no base class ([docs](https://sparky.bitsofbigdata.com/docs/modules/)).
@@ -43,10 +44,13 @@ Each level contains the previous one.
 | `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
 | *(roadmap)* native engine | own engine with a Java-Streams-like API, not a SparkSession | |
 
-Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`) and
-`ICEBERG` (module `sparky-iceberg`). Two parts of
-`singleNodeConfig` are code, not settings: `TypedArrayFix` (Spark 4.2 bug with interpreted
-deserializers) and the fork-free local file system; drop them with `profile.without("codegen", "local-fs")`.
+Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`), `ICEBERG`
+(module `sparky-iceberg`), and `KAFKA` (module `sparky-kafka`, fast real-broker defaults + pooled
+clients on `patchedEngine`). Zero-arg profiles (`SparkyProfiles.planRewrites()`, `patchedEngine()`,
+`SparkySession.builder()`) default to `SparkyComponents.AUTO_DETECT` (pass `SparkyComponents.NONE`
+for plain Spark). Two parts of `singleNodeConfig` are code, not settings: `TypedArrayFix` (Spark 4.2
+bug with interpreted deserializers) and the fork-free local file system; drop them with
+`profile.without("codegen", "local-fs")`.
 
 Code that builds its own session (`SparkSession.builder().getOrCreate()`): put `sparky-core` on the
 classpath and pass the profile as JVM options; `sbt "sparkyCore/run --profile planRewrites --format gradle"`
@@ -59,8 +63,9 @@ prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the 
 | `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
 | `sparky-libs/iceberg` | yes | component `ICEBERG` (driver-side snapshot cache, in-memory DML &amp; writes on `patchedEngine`) |
-| `sparky-libs/kafka` | yes | `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
+| `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`) and `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
 | `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `IcebergTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyIceberg`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
+| `sparky-all` | yes | convenience empty-JAR aggregator pulling `core`, `delta-lake`, `iceberg`, `kafka`, and `testkit` in one dependency |
 | `examples/*` | no | own sbt builds, not part of the main build |
 
 ## Build and test

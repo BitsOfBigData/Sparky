@@ -9,7 +9,13 @@ public enum SparkyComponents {
     /** Delta Lake: extension + catalog, commit/snapshot tuning, driver-side state and in-memory DML on {@code patchedEngine}. */
     DELTA_LAKE("sparky-delta-lake"),
     /** Apache Iceberg: extension + catalog, planning/write tuning, driver-side optimizations and in-memory DML on {@code patchedEngine}. */
-    ICEBERG("sparky-iceberg");
+    ICEBERG("sparky-iceberg"),
+    /** Apache Kafka: fast client/connector tuning on real brokers, and pooled clients on {@code patchedEngine}. */
+    KAFKA("sparky-kafka"),
+    /** Automatically detect available components from the classpath (default when no components are passed). */
+    AUTO_DETECT("sparky-core"),
+    /** Explicitly disable all optional components (plain Spark only). */
+    NONE("sparky-core");
 
     private final String artifact;
 
@@ -20,5 +26,10 @@ public enum SparkyComponents {
     /** The Sparky module that implements this component. */
     public String artifact() {
         return artifact;
+    }
+
+    /** True for concrete library components (false for {@link #AUTO_DETECT} and {@link #NONE}). */
+    public boolean isConcrete() {
+        return this != AUTO_DETECT && this != NONE;
     }
 }

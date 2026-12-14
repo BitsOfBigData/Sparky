@@ -43,7 +43,7 @@ private[sparky] object SparkyLibraries {
        |  sbt:    "$Organization" %% "$name" % "$version" % Test
        |  Gradle: testImplementation("$Organization:$artifact:$version")
        |  Maven:  <dependency><groupId>$Organization</groupId><artifactId>$artifact</artifactId><version>$version</version><scope>test</scope></dependency>
-       |(a bundle with every module, sparky-all, is planned)""".stripMargin
+       |(or use sparky-all-spark_$sparkLine to include every module)""".stripMargin
   }
 
   private def missingDependency(feature: String, module: String, needs: String): String =

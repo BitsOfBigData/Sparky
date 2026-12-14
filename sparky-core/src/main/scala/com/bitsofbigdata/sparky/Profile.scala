@@ -13,7 +13,9 @@ import org.apache.spark.sql.SparkSession
 final class Profile private[sparky] (
     val level: ProfileLevel,
     val components: Seq[SparkyComponents],
-    val groups: Seq[ConfGroup]) {
+    val groups: Seq[ConfGroup],
+    val autoDetected: Boolean = false,
+    val autoDetectConflicts: Seq[SparkyComponents] = Nil) {
 
   def name: String = level.profileName()
 
@@ -43,13 +45,13 @@ final class Profile private[sparky] (
   @varargs def without(groupNames: String*): Profile = {
     val unknown = groupNames.filterNot(this.groupNames.contains)
     require(unknown.isEmpty, s"profile $name has no group ${unknown.mkString(", ")} (groups: ${this.groupNames.mkString(", ")})")
-    new Profile(level, components, groups.filterNot(g => groupNames.contains(g.name)))
+    new Profile(level, components, groups.filterNot(g => groupNames.contains(g.name)), autoDetected, autoDetectConflicts)
   }
 
   /** The profile plus extra groups (e.g. [[SparkConfGroups.singlePassAnalyzer]]); replaces any group with the same name. */
   @varargs def plus(extra: ConfGroup*): Profile = {
     val extraNames = extra.map(_.name).toSet
-    new Profile(level, components, groups.filterNot(g => extraNames.contains(g.name)) ++ extra)
+    new Profile(level, components, groups.filterNot(g => extraNames.contains(g.name)) ++ extra, autoDetected, autoDetectConflicts)
   }
 
   /** Needs an [[InlineSparkContext]], which only [[SparkySession.builder]] creates. */
@@ -63,6 +65,9 @@ final class Profile private[sparky] (
   def javaOptions: Seq[String] = {
     require(!needsInlineContext,
       s"sparky: profile $name needs SparkySession.builder() (inline execution cannot be activated through JVM options; use without(\"inline\") or planRewrites)")
+    if (autoDetectConflicts.size > 1) {
+      ComponentSupport.logConflict(level, AutoDetectResult(components, autoDetectConflicts))
+    }
     SparkConfGroups.javaOptions(settings)
   }
 

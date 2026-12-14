@@ -1,5 +1,7 @@
 package com.bitsofbigdata.sparky.iceberg
 
+import scala.util.control.NonFatal
+
 import com.bitsofbigdata.sparky.{ComponentSupport, ConfGroup, ProfileLevel, SparkyComponents}
 
 /** [[SparkyComponents.ICEBERG]]: registered through ServiceLoader. */
@@ -10,15 +12,28 @@ class IcebergSupport extends ComponentSupport {
   override def groups(level: ProfileLevel): Seq[ConfGroup] =
     IcebergConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
 
-  override def checkClasspath(): Unit = {
+  override def claimsDefaultCatalog: Boolean = true
+
+  override def isRuntimeAvailable: Boolean = {
     val cl = Option(Thread.currentThread().getContextClassLoader).getOrElse(getClass.getClassLoader)
-    try Class.forName(IcebergConfGroups.IcebergExtension, false, cl)
-    catch {
-      case _: ClassNotFoundException =>
-        throw new IllegalStateException(
-          "sparky: ICEBERG needs org.apache.iceberg:iceberg-spark-runtime on the classpath (sparky-iceberg declares it Provided)")
-    }
+    try { Class.forName(IcebergConfGroups.IcebergExtension, false, cl); true }
+    catch { case NonFatal(_) | _: LinkageError => false }
   }
+
+  override def checkClasspath(): Unit =
+    if (!isRuntimeAvailable) {
+      throw new IllegalStateException(
+        "sparky: ICEBERG needs org.apache.iceberg:iceberg-spark-runtime on the classpath (sparky-iceberg declares it Provided)")
+    }
+
+  override def matchesUserOptions(options: Map[String, String]): Boolean =
+    options.exists { case (k, v) =>
+      (k.startsWith("spark.sql.catalog.") && !k.stripPrefix("spark.sql.catalog.").contains('.') &&
+        (v.contains(IcebergConfGroups.IcebergSessionCatalog) || v.contains(IcebergConfGroups.IcebergCatalog))) ||
+        (k == "spark.sql.extensions" && v.contains(IcebergConfGroups.IcebergExtension))
+    }
+
+  override def stockWiringGroup: Option[ConfGroup] = Some(IcebergConfGroups.wiring)
 
   override def adjustOptions(options: Map[String, String]): Map[String, String] = {
     val sparkCatPrefix = "spark.sql.catalog.spark_catalog."

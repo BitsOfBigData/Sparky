@@ -70,4 +70,35 @@ class ProfilesSpec extends AnyFunSuite {
     assert(JavaApiUsage.planRewritesProfile() == SparkyProfiles.planRewrites())
     assert(JavaApiUsage.withoutCodegen().groupNames == SparkyProfiles.singleNodeConfig().without("codegen").groupNames)
   }
+
+  test("NONE explicitly disables components and cannot be combined with others") {
+    val p = SparkyProfiles.planRewrites(SparkyComponents.NONE)
+    assert(p.components.isEmpty)
+    assert(!p.autoDetected)
+    assert(SparkyProfiles.fromName("planRewrites", "NONE") == p)
+    intercept[IllegalArgumentException](SparkyProfiles.planRewrites(SparkyComponents.NONE, SparkyComponents.DELTA_LAKE))
+  }
+
+  test("AUTO_DETECT marks profile as auto-detected and formats conflict suggestions clearly") {
+    val p = SparkyProfiles.planRewrites(SparkyComponents.AUTO_DETECT)
+    assert(p.autoDetected)
+    assert(p.components.isEmpty) // no optional Sparky modules on sparky-core's classpath
+
+    val conflictWithKafka = AutoDetectResult(
+      components = Seq(SparkyComponents.KAFKA),
+      conflictingCatalogs = Seq(SparkyComponents.DELTA_LAKE, SparkyComponents.ICEBERG))
+    val msg = ComponentSupport.formatConflictMessage(ProfileLevel.PLAN_REWRITES, conflictWithKafka)
+    val lines = msg.linesIterator.toSeq
+    assert(lines.size == 3, msg)
+    assert(lines.head.contains("DELTA_LAKE") && lines.head.contains("ICEBERG"), lines.head)
+    assert(lines(1).trim == ".profile(SparkyProfiles.planRewrites(SparkyComponents.KAFKA, SparkyComponents.DELTA_LAKE))", lines(1))
+    assert(lines(2).trim == ".profile(SparkyProfiles.planRewrites(SparkyComponents.KAFKA, SparkyComponents.ICEBERG))", lines(2))
+
+    val conflictOnly = AutoDetectResult(
+      components = Nil,
+      conflictingCatalogs = Seq(SparkyComponents.DELTA_LAKE, SparkyComponents.ICEBERG))
+    val msgOnly = ComponentSupport.formatConflictMessage(ProfileLevel.PATCHED_ENGINE, conflictOnly)
+    assert(msgOnly.contains(".profile(SparkyProfiles.patchedEngine(SparkyComponents.DELTA_LAKE))"), msgOnly)
+    assert(msgOnly.contains(".profile(SparkyProfiles.patchedEngine(SparkyComponents.ICEBERG))"), msgOnly)
+  }
 }

@@ -9,6 +9,7 @@ import scala.util.control.NonFatal
 import org.apache.spark.SparkConf
 import org.apache.spark.sparky.SparkInternals
 import org.apache.spark.sql.{SparkSession, SparkSessionExtensions}
+import org.slf4j.LoggerFactory
 
 /**
  * Entry point: a `SparkSession` running a Sparky [[Profile]].
@@ -25,6 +26,8 @@ import org.apache.spark.sql.{SparkSession, SparkSessionExtensions}
  * session runs another profile.
  */
 object SparkySession {
+
+  private val log = LoggerFactory.getLogger(getClass)
 
   def builder(): Builder = new Builder
 
@@ -53,13 +56,13 @@ object SparkySession {
     }
 
   final class Builder private[SparkySession] {
-    private var profile: Profile             = SparkyProfiles.planRewrites()
-    private var appName                      = "sparky"
-    private var extraConfigs                 = Map.empty[String, String]
-    private var extensionsCallbacks          = Vector.empty[SparkSessionExtensions => Unit]
+    private var explicitProfile: Option[Profile] = None
+    private var appName                          = "sparky"
+    private var extraConfigs                     = Map.empty[String, String]
+    private var extensionsCallbacks              = Vector.empty[SparkSessionExtensions => Unit]
 
-    /** The profile to run; default `SparkyProfiles.planRewrites()`. */
-    def profile(p: Profile): Builder = { profile = p; this }
+    /** The profile to run; default `SparkyProfiles.planRewrites()` (with `AUTO_DETECT`). */
+    def profile(p: Profile): Builder = { explicitProfile = Some(p); this }
 
     def appName(name: String): Builder = { appName = name; this }
 
@@ -97,6 +100,19 @@ object SparkySession {
      * test suites running at the same time) get the same SparkContext instead of racing to build two.
      */
     def getOrCreate(): SparkSession = SparkySession.synchronized {
+      val profile = explicitProfile match {
+        case None =>
+          SparkyProfiles.resolveAutoDetect(ProfileLevel.PLAN_REWRITES, extraConfigs)
+        case Some(p) if p.autoDetected && p.autoDetectConflicts.nonEmpty && extraConfigs.nonEmpty =>
+          val reResolved = SparkyProfiles.resolveAutoDetect(p.level, extraConfigs, p.components)
+          if (reResolved.autoDetectConflicts.isEmpty) {
+            // Preserve any group customizations (.without / .plus) on core groups when catalog is disambiguated
+            val addedGroups = reResolved.groups.filterNot(g => p.groups.exists(_.name == g.name))
+            new Profile(p.level, reResolved.components, p.groups ++ addedGroups, autoDetected = true)
+          } else p
+        case Some(p) => p
+      }
+
       val existingSession = SparkSession.getDefaultSession.filterNot(_.sparkContext.isStopped)
       existingSession.foreach { existing =>
         if (!profile.isActiveIn(existing)) {
@@ -106,6 +122,16 @@ object SparkySession {
               "create the Sparky session first (only one SparkContext per JVM, the first getOrCreate wins)")
         }
       }
+
+      if (existingSession.isEmpty) {
+        if (profile.autoDetectConflicts.size > 1) {
+          ComponentSupport.logConflict(profile.level, AutoDetectResult(profile.components, profile.autoDetectConflicts))
+        }
+        val mode = if (profile.autoDetected) "auto-detected components" else "components"
+        val loaded = if (profile.components.isEmpty) "none" else profile.components.map(_.name()).mkString(", ")
+        log.info(s"sparky: starting session with profile ${profile.name} ($mode: $loaded)")
+      }
+
       var options = Map("spark.app.name" -> appName)
       if (!profile.settings.contains("spark.master")) options += "spark.master" -> "local[1]"
       options = SparkConfGroups.merge(SparkConfGroups.merge(options, profile.settings), extraConfigs)

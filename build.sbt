@@ -1,7 +1,7 @@
 ThisBuild / organization := "com.bitsofbigdata"
 ThisBuild / scalaVersion := "2.13.18"
 // Releases set SPARKY_VERSION (CI, from the release branch release/<version>/spark_<x.y>).
-ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.1.0-SNAPSHOT")
+ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.2.0-SNAPSHOT")
 // Jar-only classpaths: class-data-sharing (AppCDS) archives cannot include classes from directories.
 ThisBuild / exportJars   := true
 
@@ -143,7 +143,7 @@ lazy val sparkyKafka = (project in file("sparky-libs/kafka"))
 // Spark, Delta, hadoop-aws, testcontainers and JUnit are the consumer's (Provided); Delta and S3 are
 // optional at runtime. No dependency on a test framework (JUnit only for testkit.junit).
 lazy val sparkyTestkit = (project in file("sparky-testkit"))
-  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka % Test)
+  .dependsOn(sparkyCore, sparkyDeltaLake % Test, sparkyIceberg % Test, sparkyKafka % Test)
   .settings(
     commonSettings,
     publishedModule,
@@ -160,7 +160,26 @@ lazy val sparkyTestkit = (project in file("sparky-testkit"))
     Test / javaOptions += s"-Dsparky.storage=${sys.env.getOrElse("SPARKY_STORAGE", "local")}"
   )
 
+// Convenience aggregator bundle: pulls all Sparky modules (core, delta-lake, iceberg, kafka, testkit)
+// with one dependency. Published as an empty JAR (no classes of its own) so Maven/Gradle/sbt
+// deduplicate transitive dependencies cleanly and Maven users need no `<type>pom</type>`.
+lazy val sparkyAll = (project in file("sparky-all"))
+  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit)
+  .settings(
+    commonSettings,
+    publishedModule,
+    name := "sparky-all",
+    libraryDependencies ++= Seq(
+      sparkSql % Test,
+      delta % Test,
+      iceberg % Test,
+      kafkaClients % Test,
+      "org.apache.spark" %% "spark-sql-kafka-0-10" % sparkVersion % Test
+    ),
+    isolatedSuites("AutoDetectSpec")
+  )
+
 
 lazy val root = (project in file("."))
-  .aggregate(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit)
+  .aggregate(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit, sparkyAll)
   .settings(name := "sparky", publish / skip := true)

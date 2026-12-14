@@ -33,27 +33,66 @@ object SparkyProfiles {
 
   /**
    * A profile from names, e.g. `fromName("planRewrites", "DELTA_LAKE")` (system properties,
-   * build files). `components` is comma-separated and may be empty.
+   * build files). `components` is comma-separated; an empty string means no components
+   * (`SparkyComponents.NONE`), whereas `"AUTO_DETECT"` detects components from the classpath.
    */
   def fromName(name: String, components: String): Profile = {
     require(name != null && name.trim.nonEmpty, "sparky: profile name must not be null or empty")
-    val compSeq = Option(components).getOrElse("").split(',').map(_.trim).filter(_.nonEmpty).map { raw =>
-      val upper = raw.toUpperCase(java.util.Locale.ROOT)
-      try SparkyComponents.valueOf(upper)
-      catch {
-        case _: IllegalArgumentException =>
-          val known = SparkyComponents.values().map(_.name()).mkString(", ")
-          throw new IllegalArgumentException(s"sparky: unknown component '$raw' (known: $known)")
-      }
-    }.toSeq
-    build(ProfileLevel.fromName(name.trim), compSeq)
+    val level = ProfileLevel.fromName(name.trim)
+    val rawTokens = Option(components).getOrElse("").split(',').map(_.trim).filter(_.nonEmpty)
+    if (rawTokens.isEmpty) {
+      buildExplicit(level, Nil)
+    } else {
+      val compSeq = rawTokens.map { raw =>
+        val upper = raw.toUpperCase(java.util.Locale.ROOT)
+        try SparkyComponents.valueOf(upper)
+        catch {
+          case _: IllegalArgumentException =>
+            val known = SparkyComponents.values().map(_.name()).mkString(", ")
+            throw new IllegalArgumentException(s"sparky: unknown component '$raw' (known: $known)")
+        }
+      }.toSeq
+      build(level, compSeq)
+    }
   }
+
+  private def coreGroups(level: ProfileLevel): Seq[ConfGroup] =
+    SparkConfGroups.singleNode ++
+      (if (level.includes(ProfileLevel.PLAN_REWRITES)) Seq(SparkConfGroups.singleStage) else Nil) ++
+      (if (level.includes(ProfileLevel.PATCHED_ENGINE)) Seq(SparkConfGroups.inline) else Nil)
 
   private def build(level: ProfileLevel, components: Seq[SparkyComponents]): Profile = {
     val distinct = components.distinct
-    val core = SparkConfGroups.singleNode ++
-      (if (level.includes(ProfileLevel.PLAN_REWRITES)) Seq(SparkConfGroups.singleStage) else Nil) ++
-      (if (level.includes(ProfileLevel.PATCHED_ENGINE)) Seq(SparkConfGroups.inline) else Nil)
-    new Profile(level, distinct, core ++ distinct.flatMap(c => ComponentSupport(c).groups(level)))
+    if (distinct.isEmpty) {
+      resolveAutoDetect(level, Map.empty)
+    } else if (distinct.contains(SparkyComponents.NONE)) {
+      require(distinct.size == 1,
+        s"sparky: SparkyComponents.NONE cannot be combined with other components (${distinct.mkString(", ")})")
+      buildExplicit(level, Nil)
+    } else if (distinct.contains(SparkyComponents.AUTO_DETECT)) {
+      val explicit = distinct.filter(_.isConcrete)
+      resolveAutoDetect(level, Map.empty, explicit)
+    } else {
+      buildExplicit(level, distinct)
+    }
+  }
+
+  private def buildExplicit(level: ProfileLevel, components: Seq[SparkyComponents]): Profile = {
+    val distinct = components.distinct
+    new Profile(level, distinct, coreGroups(level) ++ distinct.flatMap(c => ComponentSupport(c).groups(level)))
+  }
+
+  private[sparky] def resolveAutoDetect(
+      level: ProfileLevel,
+      userOptions: Map[String, String],
+      explicitComponents: Seq[SparkyComponents] = Nil): Profile = {
+    val detected = ComponentSupport.autoDetect(userOptions, explicitComponents)
+    val groups = coreGroups(level) ++ detected.components.flatMap(c => ComponentSupport(c).groups(level))
+    new Profile(
+      level,
+      detected.components,
+      groups,
+      autoDetected = true,
+      autoDetectConflicts = detected.conflictingCatalogs)
   }
 }
