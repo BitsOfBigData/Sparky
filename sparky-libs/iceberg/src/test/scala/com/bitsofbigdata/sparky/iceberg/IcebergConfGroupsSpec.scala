@@ -53,4 +53,22 @@ class IcebergConfGroupsSpec extends AnyFunSuite {
     assert(p.settings("spark.sql.extensions") == s"${IcebergConfGroups.IcebergExtension},${classOf[SparkyIcebergExtensions].getName}")
     assert(p.settings("spark.sparky.components") == "ICEBERG")
   }
+
+  test("IcebergSupport.adjustOptions mirrors catalog settings onto named Iceberg catalogs without overriding user keys") {
+    val support = new IcebergSupport
+    val profileOpts = SparkyProfiles.patchedEngine(SparkyComponents.ICEBERG).settings
+    val userOpts = Map(
+      "spark.sql.warehouse.dir"                           -> "/tmp/wh",
+      "spark.sql.catalog.local"                           -> IcebergConfGroups.IcebergCatalog,
+      "spark.sql.catalog.local.type"                      -> "hadoop",
+      "spark.sql.catalog.local.table-default.write.parquet.compression-codec" -> "snappy"
+    )
+    val adjusted = support.adjustOptions(profileOpts ++ userOpts)
+    assert(adjusted("spark.sql.catalog.local.metrics-reporter-impl") == classOf[NoOpMetricsReporter].getName)
+    assert(adjusted("spark.sql.catalog.local.io.manifest.cache-enabled") == "true")
+    assert(adjusted("spark.sql.catalog.local.table-default.write.metadata.metrics.default") == "counts")
+    assert(adjusted("spark.sql.catalog.local.warehouse") == "/tmp/wh")
+    // Explicit user override is preserved
+    assert(adjusted("spark.sql.catalog.local.table-default.write.parquet.compression-codec") == "snappy")
+  }
 }

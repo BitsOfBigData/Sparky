@@ -45,21 +45,22 @@ JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=
 JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=patchedEngine examples/py-iceberg-warehouse
 ```
 
-## Benchmark results (2026-12-13 / 2026-12-14)
+## Benchmark results (2026-12-14)
 
 Measured sequentially on the same machine (JDK 21, Python 3.14, PySpark 4.2.0, `iceberg-spark-runtime-4.2_2.13:1.13.0-SNAPSHOT`, warm Ivy cache). Pytest time includes JVM + Py4J gateway boot (~6.5 s) and all **46 tests** (creating and dropping 6 Iceberg tables per test = 276 tables):
 
-| Profile | Result | Before `LocalRelation` | With `createDataFrame` → `LocalRelation` | Speedup vs. `stock` |
+| Profile | Result | Initial spike | Final (with PySpark opts) | Speedup vs. `stock` |
 |---|---|---:|---:|---:|
-| `stock` | 46 passed | 64.33 s | 64.33 s *(off)* | 1.00× |
-| `singleNodeConfig` | 46 passed | 60.53 s | 60.53 s *(off)* | 1.06× |
-| `planRewrites` | 46 passed | 57.80 s | **41.21 s** (-29%) | **1.56×** |
-| **`patchedEngine`** (`ICEBERG`) | **46 passed** | 44.56 s | **30.62 s** (-31%) | **2.10×** |
+| `stock` | 46 passed | 64.33 s | 64.33 s | 1.00× |
+| `singleNodeConfig` | 46 passed | 60.53 s | **52.42 s** | **1.23×** |
+| `planRewrites` | 46 passed | 57.80 s | **36.22 s** | **1.78×** |
+| **`patchedEngine`** (`ICEBERG`) | **46 passed** | 44.56 s | **27.81 s** | **2.31×** |
 
 ### Profiling notes
 
-Every `MERGE INTO` and `APPEND` in this suite executes through Sparky's `InMemoryIcebergDml` with **0 fallbacks**:
+Every `MERGE INTO` and `APPEND` in this suite executes through Sparky's `InMemoryIcebergDml` with **0 fallbacks**. Excluding the ~6.5 s JVM + Ivy boot, the 46 Iceberg tests complete in **~21.3 s (~460 ms/test)**:
 
-- **`createDataFrame` → JVM `LocalRelation` (`planRewrites` & `patchedEngine`):** in stock PySpark, `spark.createDataFrame(python_rows, schema)` serializes rows to a temp file (`ParallelCollectionRDD`), wraps them in a `PythonRDD` that talks to `pyspark.daemon` over a TCP socket on every evaluation, and yields `Scan ExistingRDD` (~60 ms per `createDataFrame + collect`). Bypassing `PythonRDD` via `PyLocalRelationBridge` builds a JVM `LocalRelation` (`LocalTableScan`) directly (~6.4 ms per `createDataFrame + collect`, **9.3× faster** in microbenchmarks), cutting the full 46-test `patchedEngine` run from **44.56 s → 30.62 s** (**2.10×** faster than `stock`).
-- **Pure SQL/Iceberg rollup** (`recompute_daily_sales`, no Python UDF): **452 ms → 177 ms (2.55× faster)**.
-- **Remaining floor (~0.52 s/test warm):** Python `@F.udf` / `@F.pandas_udf` worker IPC + creating and dropping 6 Iceberg tables per test (`init_tables` + v2 catalog teardown ≈ 210 ms/test).
+- **`createDataFrame` → JVM `LocalRelation` (`planRewrites` & `patchedEngine`):** bypasses PySpark's `PythonRDD` daemon round-trip for small local test inputs via `PyLocalRelationBridge` (~6.4 ms vs ~60 ms per `createDataFrame + collect`, **9.3× faster**), cutting `patchedEngine` from **44.56 s → 30.62 s**.
+- **Unix Domain Sockets (`spark.python.unix.domain.socket.enabled=true` on POSIX):** eliminates Linux's 40 ms loopback TCP Delayed ACK stall on reused Python UDF workers (**67.5 ms → 25.0 ms** per `@F.udf` call).
+- **Named Iceberg catalog tuning + direct JVM v2 catalog isolation:** `IcebergSupport.adjustOptions` mirrors Sparky's catalog settings onto named catalogs (`local.*`), and `Isolation` snapshots/drops v2 namespaces & tables via Spark's JVM `CatalogManager` directly (**124 ms → 14 ms** per test), bringing `patchedEngine` down to **27.81 s (2.31× vs. `stock`)**.
+- **Remaining floor (~460 ms/test warm):** 6 Iceberg `CREATE TABLE` DDL commits (~154 ms/test) + Python `@F.udf` / `@F.pandas_udf` worker IPC + Iceberg Parquet writes.

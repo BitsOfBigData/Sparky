@@ -1,8 +1,10 @@
 package com.bitsofbigdata.sparky.testkit
 
+import scala.collection.mutable
 import scala.util.control.NonFatal
 
 import org.apache.spark.sql.SparkSession
+import org.apache.spark.sql.connector.catalog.{CatalogPlugin, Identifier, SupportsNamespaces, TableCatalog}
 import org.apache.spark.sql.internal.SQLConf
 
 /**
@@ -114,14 +116,15 @@ object Isolation {
   }
 }
 
-/** Temp views, global temp views, temp functions, tables, databases and current DB of a session. */
+/** Temp views, global temp views, temp functions, tables, databases, v2 catalogs and current DB of a session. */
 private[testkit] final case class CatalogState(
     databases: Set[String],
     tables: Set[(String, String)],
     views: Set[String],
     globalViews: Set[String],
     tempFunctions: Set[String],
-    currentDatabase: String) {
+    currentDatabase: String,
+    v2Catalogs: Map[String, V2CatalogState] = Map.empty) {
 
   def dropAddedSince(spark: SparkSession, before: CatalogState): Unit = {
     (views -- before.views).foreach(v => spark.catalog.dropTempView(v))
@@ -137,15 +140,108 @@ private[testkit] final case class CatalogState(
       spark.sql(s"DROP TABLE IF EXISTS `$db`.`$t`")
     }
     (databases -- before.databases).foreach(db => spark.sql(s"DROP DATABASE IF EXISTS `$db` CASCADE"))
+    classicOpt.foreach { classic =>
+      v2Catalogs.foreach { case (catName, nowCat) =>
+        val beforeCat = before.v2Catalogs.getOrElse(catName, V2CatalogState.empty)
+        V2CatalogState.dropAddedSince(classic, catName, nowCat, beforeCat)
+      }
+    }
     val targetDb = if (before.currentDatabase.nonEmpty && before.databases.contains(before.currentDatabase)) before.currentDatabase else "default"
     if (spark.catalog.currentDatabase != targetDb) spark.sql(s"USE `$targetDb`")
+  }
+}
+
+private[testkit] final case class V2CatalogState(
+    namespaces: Set[Seq[String]],
+    tables: Set[(Seq[String], String)])
+
+private[testkit] object V2CatalogState {
+  val empty: V2CatalogState = V2CatalogState(Set.empty, Set.empty)
+  private val CatalogPrefix = "spark.sql.catalog."
+
+  def discoverCatalogNames(classic: org.apache.spark.sql.classic.SparkSession): Seq[String] = {
+    classic.sparkContext.getConf.getAll.collect {
+      case (k, _) if k.startsWith(CatalogPrefix) =>
+        val rest = k.stripPrefix(CatalogPrefix)
+        if (!rest.contains('.') && rest != "spark_catalog") Some(rest) else None
+    }.flatten.distinct.sorted.toSeq
+  }
+
+  def snapshotAll(classic: org.apache.spark.sql.classic.SparkSession): Map[String, V2CatalogState] = {
+    discoverCatalogNames(classic).flatMap { name =>
+      try {
+        val plugin = classic.sessionState.catalogManager.catalog(name)
+        Some(name -> snapshotCatalog(plugin))
+      } catch {
+        case NonFatal(_) => None
+      }
+    }.toMap
+  }
+
+  private def snapshotCatalog(plugin: CatalogPlugin): V2CatalogState = {
+    val namespaces = mutable.Set.empty[Seq[String]]
+    plugin match {
+      case nsCat: SupportsNamespaces =>
+        def walk(parent: Array[String]): Unit = {
+          val children = try nsCat.listNamespaces(parent) catch { case NonFatal(_) => Array.empty[Array[String]] }
+          children.foreach { child =>
+            val seq = child.toSeq
+            if (namespaces.add(seq)) walk(child)
+          }
+        }
+        val roots = try nsCat.listNamespaces() catch { case NonFatal(_) => Array.empty[Array[String]] }
+        roots.foreach { root =>
+          val seq = root.toSeq
+          if (namespaces.add(seq)) walk(root)
+        }
+      case _ =>
+    }
+    val tables = mutable.Set.empty[(Seq[String], String)]
+    plugin match {
+      case tableCat: TableCatalog =>
+        namespaces.foreach { ns =>
+          val idents = try tableCat.listTables(ns.toArray) catch { case NonFatal(_) => Array.empty[Identifier] }
+          idents.foreach(id => tables += (id.namespace().toSeq -> id.name()))
+        }
+      case _ =>
+    }
+    V2CatalogState(namespaces.toSet, tables.toSet)
+  }
+
+  def dropAddedSince(
+      classic: org.apache.spark.sql.classic.SparkSession,
+      catName: String,
+      now: V2CatalogState,
+      before: V2CatalogState): Unit = {
+    val addedTables = now.tables -- before.tables
+    val addedNamespaces = now.namespaces -- before.namespaces
+    if (addedTables.isEmpty && addedNamespaces.isEmpty) return
+
+    val plugin = try classic.sessionState.catalogManager.catalog(catName) catch { case NonFatal(_) => return }
+    plugin match {
+      case tableCat: TableCatalog =>
+        addedTables.foreach { case (ns, name) =>
+          try tableCat.dropTable(Identifier.of(ns.toArray, name))
+          catch { case NonFatal(_) => () }
+        }
+      case _ =>
+    }
+    plugin match {
+      case nsCat: SupportsNamespaces =>
+        // Drop deepest namespaces first so parent namespaces are empty when dropped.
+        addedNamespaces.toSeq.sortBy(ns => -ns.length).foreach { ns =>
+          try nsCat.dropNamespace(ns.toArray, true)
+          catch { case NonFatal(_) => () }
+        }
+      case _ =>
+    }
   }
 }
 
 private[testkit] object CatalogState {
   val empty: CatalogState = CatalogState(Set.empty, Set.empty, Set.empty, Set.empty, Set.empty, "")
 
-  /** From the session catalog directly (no query: the Dataset-returning catalog API plans and decodes rows). */
+  /** From the session catalog and v2 catalogs directly (no SQL queries or Dataset decoding). */
   def of(spark: SparkSession): CatalogState = spark match {
     case classic: org.apache.spark.sql.classic.SparkSession =>
       val catalog = classic.sessionState.catalog
@@ -157,7 +253,8 @@ private[testkit] object CatalogState {
       val tempFunctions = catalog.listFunctions(catalog.getCurrentDatabase, "*").collect {
         case (id, "USER") if id.database.isEmpty => id.funcName
       }.toSet
-      CatalogState(dbs, tables, views, globalViews, tempFunctions, catalog.getCurrentDatabase)
+      val v2 = V2CatalogState.snapshotAll(classic)
+      CatalogState(dbs, tables, views, globalViews, tempFunctions, catalog.getCurrentDatabase, v2)
     case other =>
       throw new UnsupportedOperationException(
         s"sparky-testkit: catalog isolation requires a classic SparkSession, got ${other.getClass.getName}")

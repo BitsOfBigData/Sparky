@@ -11,4 +11,10 @@ object SparkInternals {
 
   /** The running SparkContext of this JVM, if any. */
   def activeContext: Option[SparkContext] = SparkContext.getActive
+
+  /** True if `sc` has session-isolated files, archives, or jars registered under `uuid`. */
+  def hasSessionArtifacts(sc: SparkContext, uuid: String): Boolean =
+    sc.addedFiles.get(uuid).exists(_.nonEmpty) ||
+      sc.addedArchives.get(uuid).exists(_.nonEmpty) ||
+      sc.addedJars.get(uuid).exists(_.nonEmpty)
 }

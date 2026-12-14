@@ -51,20 +51,22 @@ JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=
 JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=patchedEngine examples/py-delta-streaming
 ```
 
-## Benchmark results (2026-12-13 / 2026-12-14)
+## Benchmark results (2026-12-14)
 
 Measured sequentially on the same machine (JDK 21, Python 3.14, PySpark 4.2.0, `delta-spark==4.4.1`, `spark-sql-kafka-0-10_2.13:4.2.0`, warm Ivy cache). Pytest time includes JVM + Py4J gateway boot (~8.5 s) and all **46 tests** (note: even `stock` uses Sparky's in-memory Kafka broker here — running Kafka in Docker would make `stock` slower still):
 
-| Profile | Result | Before `LocalRelation` | With `createDataFrame` → `LocalRelation` | Speedup vs. `stock` |
-|---|---|---:|---:|---:|
-| `stock` | 46 passed | 646.74 s (10 m 47 s) | 646.74 s *(off)* | 1.00× |
-| `singleNodeConfig` | 46 passed | 162.06 s (2 m 42 s) | 162.06 s *(off)* | 3.99× |
-| `planRewrites` | 46 passed | 164.22 s (2 m 44 s) | **113.22 s (1 m 53 s)** (-31%) | **5.71×** |
-| **`patchedEngine`** (`DELTA_LAKE`) | **46 passed** | 128.10 s (2 m 08 s) | **82.54 s (1 m 23 s)** (-36%) | **7.84×** |
+| Profile | Result | Initial spike | + `LocalRelation` | + Worker Reuse & UDS | Speedup vs. `stock` |
+|---|---|---:|---:|---:|---:|
+| `stock` | 46 passed | 646.74 s (10 m 47 s) | 646.74 s | 646.74 s | 1.00× |
+| `singleNodeConfig` | 46 passed | 162.06 s (2 m 42 s) | 162.06 s | **145.88 s (2 m 26 s)** | **4.43×** |
+| `planRewrites` | 46 passed | 164.22 s (2 m 44 s) | 113.22 s (1 m 53 s) | **80.06 s (1 m 20 s)** | **8.08×** |
+| **`patchedEngine`** (`DELTA_LAKE`) | **46 passed** | 128.10 s (2 m 08 s) | 82.54 s (1 m 23 s) | **45.00 s** | **14.37×** |
 
 ### Profiling notes
 
-- **First jump (`10 m 47 s → 2 m 42 s`, 3.99×) comes from `singleNodeConfig`:** Structured Streaming disables AQE, so stock Spark runs 200-partition shuffles + Delta's 50-partition snapshot reconstruction on every micro-batch.
-- **Second jump (`2 m 44 s → 1 m 53 s` on `planRewrites`, `2 m 08 s → 1 m 23 s` on `patchedEngine`, 7.84× total vs. `stock`) comes from `createDataFrame` → `LocalRelation`:** even in a streaming suite, creating empty Delta tables (`spark.createDataFrame([], schema)` × 3 tables × 46 tests), seeding dimension tables, and asserting outputs hit `createDataFrame` hundreds of times. Eliminating the `PythonRDD` daemon round-trip on those calls shaved **45–51 seconds** off the 46-test run.
-- **`patchedEngine` runs every job inline** (`multi_stage_jobs=0, inline_jobs=9` per micro-batch) with Delta driver-side state and in-memory DML, while Py4J `foreachBatch` callbacks, `@F.udf`, `@F.pandas_udf`, and broadcast variables all execute cleanly under `InlineSparkContext`.
-- **Remaining floor (~1.6 s/test warm):** inside `process_batch`, `deduped` (which invokes both `@F.udf` and `@F.pandas_udf`) is evaluated across multiple actions per micro-batch (`bad.isEmpty`, `valid.isEmpty`, `deltas.isEmpty`, balances write/merge, payments write/merge, alerts check), paying Python worker IPC repeatedly; persisting `deduped` per micro-batch would cut per-test time further.
+Excluding the ~8.5 s JVM + Ivy boot, all 46 streaming + Delta Lake + Kafka + Python UDF tests finish in **~36.5 s (~790 ms/test)**:
+
+- **`singleNodeConfig` (`10 m 47 s → 2 m 26 s`, 4.43×):** Structured Streaming disables AQE, so stock Spark runs 200-partition shuffles + Delta's 50-partition snapshot reconstruction on every micro-batch; enabling Unix Domain Sockets on POSIX also removes Linux's 40 ms TCP Delayed ACK stall on Python workers.
+- **`createDataFrame` → JVM `LocalRelation` (`2 m 08 s → 1 m 23 s`):** initializing empty Delta tables (`spark.createDataFrame([], schema)`), seeding dimensions, and test fixtures bypass `PythonRDD` completely.
+- **Shared Python worker pool across streaming queries + drain-on-limit (`1 m 23 s → 45.00 s`, 14.37× vs. `stock`):** every Structured Streaming query clones `SparkSession` with a fresh `SPARK_JOB_ARTIFACT_UUID`, causing Spark's `SparkEnv.pythonWorkers` map to miss and spawn + leak a brand new `pyspark.daemon` + worker (~800 ms) on every single streaming query. Normalizing `jobArtifactUUID` to `"default"` when no session artifacts exist (`DrainPythonRule`) + draining `EvalPythonExec` on `isEmpty()`/`limit()` keeps one warm worker pool across all 46 tests, cutting the `patchedEngine` run nearly in half again (**82.54 s → 45.00 s**).
+- **`patchedEngine` runs every job inline** (`multi_stage_jobs=0`) with Delta driver-side state and `InMemoryMergeCommand` (0 fallbacks).

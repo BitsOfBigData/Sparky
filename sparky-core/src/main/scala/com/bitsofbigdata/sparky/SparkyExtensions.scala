@@ -49,5 +49,6 @@ object SparkyExtensions {
 }
 
 object SparkyColumnarRule extends ColumnarRule {
-  override def preColumnarTransitions: Rule[SparkPlan] = SingleStageRule
+  override def preColumnarTransitions: Rule[SparkPlan] = plan =>
+    DrainPythonRule(SingleStageRule(plan))
 }

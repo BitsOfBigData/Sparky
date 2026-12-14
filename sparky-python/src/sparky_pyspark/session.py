@@ -254,6 +254,9 @@ class SparkySession:
         def _create_sparky_session(self, profile_name: str) -> SparkSession:
             opts = dict(self._options)
             opts.setdefault("spark.ui.enabled", "false")
+            if os.name == "posix":
+                # Avoids Linux/macOS loopback TCP Delayed ACK (~40 ms stall per reused Python UDF call).
+                opts.setdefault("spark.python.unix.domain.socket.enabled", "true")
             if profile_name in ("planRewrites", "patchedEngine"):
                 opts.setdefault(LOCAL_RELATION_ENABLED_CONF, "true")
             gw = ensure_sparky_gateway(opts, include_sparky_jars=True)
