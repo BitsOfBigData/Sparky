@@ -10,7 +10,8 @@ class IcebergSupport extends ComponentSupport {
   override def component: SparkyComponents = SparkyComponents.ICEBERG
 
   override def groups(level: ProfileLevel): Seq[ConfGroup] =
-    IcebergConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
+    if (level == ProfileLevel.STOCK) stockWiringGroup.toSeq
+    else IcebergConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
 
   override def claimsDefaultCatalog: Boolean = true
 

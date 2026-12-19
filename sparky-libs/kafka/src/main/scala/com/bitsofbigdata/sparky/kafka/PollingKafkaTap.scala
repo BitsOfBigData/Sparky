@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Predicate
 
 import scala.collection.mutable.ArrayBuffer
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.{KafkaTap, KafkaTapBuilder}
@@ -191,8 +191,8 @@ private[kafka] final class PollingKafkaTap[K, V](
             s"sparky-kafka: KafkaTap expected at least $expected record(s) from [${topics.mkString(", ")}] " +
               s"within $timeout, but received ${buffer.size}")
         }
-        val waitMs = remainingNs / 1_000_000L
-        val waitNs = (remainingNs % 1_000_000L).toInt
+        val waitMs = remainingNs / 1000000L
+        val waitNs = (remainingNs % 1000000L).toInt
         bufferLock.wait(waitMs, waitNs)
       }
       new ju.ArrayList[ConsumerRecord[K, V]](buffer.asJava)
@@ -211,8 +211,8 @@ private[kafka] final class PollingKafkaTap[K, V](
             s"sparky-kafka: KafkaTap timed out after $timeout waiting for matching record from " +
               s"[${topics.mkString(", ")}] (buffered ${buffer.size} record(s))")
         }
-        val waitMs = remainingNs / 1_000_000L
-        val waitNs = (remainingNs % 1_000_000L).toInt
+        val waitMs = remainingNs / 1000000L
+        val waitNs = (remainingNs % 1000000L).toInt
         bufferLock.wait(waitMs, waitNs)
         found = buffer.find(predicate.test)
       }
@@ -232,8 +232,8 @@ private[kafka] final class PollingKafkaTap[K, V](
         }
         val remainingNs = deadlineNs - System.nanoTime()
         if (remainingNs <= 0L) return
-        val waitMs = remainingNs / 1_000_000L
-        val waitNs = (remainingNs % 1_000_000L).toInt
+        val waitMs = remainingNs / 1000000L
+        val waitNs = (remainingNs % 1000000L).toInt
         bufferLock.wait(waitMs, waitNs)
       }
     }

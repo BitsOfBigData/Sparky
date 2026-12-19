@@ -10,6 +10,14 @@ public final class JavaApiUsage {
         return SparkyProfiles.planRewrites();
     }
 
+    public static Profile stockProfile() {
+        return SparkyProfiles.stock();
+    }
+
+    public static Profile envConfiguredProfile() {
+        return SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine());
+    }
+
     public static Profile withoutCodegen() {
         return SparkyProfiles.singleNodeConfig().without("codegen");
     }

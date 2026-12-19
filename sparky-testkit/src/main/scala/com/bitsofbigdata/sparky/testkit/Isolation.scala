@@ -129,10 +129,7 @@ private[testkit] final case class CatalogState(
   def dropAddedSince(spark: SparkSession, before: CatalogState): Unit = {
     (views -- before.views).foreach(v => spark.catalog.dropTempView(v))
     (globalViews -- before.globalViews).foreach(v => spark.catalog.dropGlobalTempView(v))
-    val classicOpt = spark match {
-      case c: org.apache.spark.sql.classic.SparkSession => Some(c)
-      case _ => None
-    }
+    val classicOpt = org.apache.spark.sql.sparky.SparkSessionCompat.asClassic(spark)
     classicOpt.foreach { classic =>
       (tempFunctions -- before.tempFunctions).foreach(fn => classic.sessionState.catalog.dropTempFunction(fn, ignoreIfNotExists = true))
     }
@@ -159,7 +156,7 @@ private[testkit] object V2CatalogState {
   val empty: V2CatalogState = V2CatalogState(Set.empty, Set.empty)
   private val CatalogPrefix = "spark.sql.catalog."
 
-  def discoverCatalogNames(classic: org.apache.spark.sql.classic.SparkSession): Seq[String] = {
+  def discoverCatalogNames(classic: org.apache.spark.sql.sparky.SparkSessionCompat.ClassicSession): Seq[String] = {
     classic.sparkContext.getConf.getAll.collect {
       case (k, _) if k.startsWith(CatalogPrefix) =>
         val rest = k.stripPrefix(CatalogPrefix)
@@ -167,7 +164,7 @@ private[testkit] object V2CatalogState {
     }.flatten.distinct.sorted.toSeq
   }
 
-  def snapshotAll(classic: org.apache.spark.sql.classic.SparkSession): Map[String, V2CatalogState] = {
+  def snapshotAll(classic: org.apache.spark.sql.sparky.SparkSessionCompat.ClassicSession): Map[String, V2CatalogState] = {
     discoverCatalogNames(classic).flatMap { name =>
       try {
         val plugin = classic.sessionState.catalogManager.catalog(name)
@@ -209,7 +206,7 @@ private[testkit] object V2CatalogState {
   }
 
   def dropAddedSince(
-      classic: org.apache.spark.sql.classic.SparkSession,
+      classic: org.apache.spark.sql.sparky.SparkSessionCompat.ClassicSession,
       catName: String,
       now: V2CatalogState,
       before: V2CatalogState): Unit = {
@@ -242,8 +239,8 @@ private[testkit] object CatalogState {
   val empty: CatalogState = CatalogState(Set.empty, Set.empty, Set.empty, Set.empty, Set.empty, "")
 
   /** From the session catalog and v2 catalogs directly (no SQL queries or Dataset decoding). */
-  def of(spark: SparkSession): CatalogState = spark match {
-    case classic: org.apache.spark.sql.classic.SparkSession =>
+  def of(spark: SparkSession): CatalogState = org.apache.spark.sql.sparky.SparkSessionCompat.asClassic(spark) match {
+    case Some(classic) =>
       val catalog = classic.sessionState.catalog
       val dbs = catalog.listDatabases().toSet
       val tables = dbs.toSeq.flatMap(db => catalog.listTables(db, "*", includeLocalTempViews = false))

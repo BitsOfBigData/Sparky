@@ -1,17 +1,28 @@
 package org.apache.spark.sql.catalyst.rules
 
+import java.util.Locale
+
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
 import org.apache.spark.sql.internal.SQLConf
+import org.slf4j.LoggerFactory
 
 /**
  * Fast `RuleExecutor` loop without `RuleExecutor.getCurrentMetrics()` / `QueryExecutionMetering`
- * / per-rule `System.nanoTime()` overhead when plan-change validation is off.
+ * / per-rule `System.nanoTime()` overhead when plan-change validation and plan-change logging are off.
  */
 private[sql] object SparkyFastRuleExec {
 
+  private val planChangeLogger = LoggerFactory.getLogger(classOf[PlanChangeLogger[_]])
+
+  private def isPlanChangeLoggingActive(sqlConf: SQLConf): Boolean = {
+    val level = sqlConf.getConfString("spark.sql.planChangeLog.level", "TRACE").trim.toUpperCase(Locale.ROOT)
+    level != "TRACE" || planChangeLogger.isTraceEnabled
+  }
+
   def canRun(sqlConf: SQLConf): Boolean =
     !sqlConf.getConf(SQLConf.PLAN_CHANGE_VALIDATION) &&
-      !sqlConf.getConf(SQLConf.LIGHTWEIGHT_PLAN_CHANGE_VALIDATION)
+      !org.apache.spark.sql.sparky.SparkSessionCompat.lightweightPlanChangeValidation(sqlConf) &&
+      !isPlanChangeLoggingActive(sqlConf)
 
   def execute(
       batches: Seq[RuleExecutor[LogicalPlan]#Batch],

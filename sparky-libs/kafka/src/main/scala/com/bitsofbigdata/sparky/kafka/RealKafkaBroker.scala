@@ -8,7 +8,7 @@ import java.util.concurrent.{CopyOnWriteArrayList, ExecutionException, Future, T
 import java.util.function.{Consumer => JConsumer}
 
 import scala.collection.mutable.ArrayBuffer
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.{KafkaBroker, KafkaTap, KafkaTapBuilder, KafkaTransaction}
@@ -71,7 +71,7 @@ private[kafka] final class RealKafkaBroker(
       props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
       props.put(ProducerConfig.LINGER_MS_CONFIG, "0")
       props.put(ProducerConfig.RETRY_BACKOFF_MS_CONFIG, "10")
-      props.put(ProducerConfig.RETRY_BACKOFF_MAX_MS_CONFIG, "100")
+      org.apache.spark.sql.kafka010.sparky.KafkaVersionCompat.retryBackoffMaxMsConfig.foreach(props.put(_, "100"))
       props.put(ProducerConfig.RECONNECT_BACKOFF_MS_CONFIG, "10")
       props.put(ProducerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, "100")
       val p = new KafkaProducer[Array[Byte], Array[Byte]](props)
@@ -93,7 +93,7 @@ private[kafka] final class RealKafkaBroker(
       props.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
       props.put(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, "10")
       props.put(ConsumerConfig.RETRY_BACKOFF_MS_CONFIG, "10")
-      props.put(ConsumerConfig.RETRY_BACKOFF_MAX_MS_CONFIG, "100")
+      org.apache.spark.sql.kafka010.sparky.KafkaVersionCompat.retryBackoffMaxMsConfig.foreach(props.put(_, "100"))
       props.put(ConsumerConfig.RECONNECT_BACKOFF_MS_CONFIG, "10")
       props.put(ConsumerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, "100")
       _consumer = new KafkaConsumer[Array[Byte], Array[Byte]](props)
@@ -134,7 +134,7 @@ private[kafka] final class RealKafkaBroker(
       catch {
         case e: ExecutionException if e.getCause.isInstanceOf[TopicExistsException] =>
           // Match InMemoryBroker: idempotent when partition count matches, else rethrow.
-          val desc = internalAdmin.describeTopics(ju.List.of(name)).allTopicNames().get(10, TimeUnit.SECONDS).get(name)
+          val desc = internalAdmin.describeTopics(ju.Collections.singletonList(name)).allTopicNames().get(10, TimeUnit.SECONDS).get(name)
           if (desc.partitions().size() != wantedPartitions(name)) throw e.getCause
         case e: ExecutionException => throw e.getCause
       }
@@ -165,7 +165,7 @@ private[kafka] final class RealKafkaBroker(
 
   override def deleteTopic(name: String): Unit = {
     checkOpen()
-    try internalAdmin.deleteTopics(ju.List.of(name)).all().get(15, TimeUnit.SECONDS)
+    try internalAdmin.deleteTopics(ju.Collections.singletonList(name)).all().get(15, TimeUnit.SECONDS)
     catch {
       case e: ExecutionException if e.getCause.isInstanceOf[UnknownTopicOrPartitionException] => ()
       case e: ExecutionException => throw e.getCause
@@ -187,7 +187,7 @@ private[kafka] final class RealKafkaBroker(
     m.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
     m.put(ProducerConfig.LINGER_MS_CONFIG, "0")
     m.put(ProducerConfig.RETRY_BACKOFF_MS_CONFIG, "10")
-    m.put(ProducerConfig.RETRY_BACKOFF_MAX_MS_CONFIG, "100")
+    org.apache.spark.sql.kafka010.sparky.KafkaVersionCompat.retryBackoffMaxMsConfig.foreach(m.put(_, "100"))
     m.put(ProducerConfig.RECONNECT_BACKOFF_MS_CONFIG, "10")
     m.put(ProducerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, "100")
     val wantsIdempotence =
@@ -206,7 +206,7 @@ private[kafka] final class RealKafkaBroker(
     m.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
     m.put(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, "10")
     m.put(ConsumerConfig.RETRY_BACKOFF_MS_CONFIG, "10")
-    m.put(ConsumerConfig.RETRY_BACKOFF_MAX_MS_CONFIG, "100")
+    org.apache.spark.sql.kafka010.sparky.KafkaVersionCompat.retryBackoffMaxMsConfig.foreach(m.put(_, "100"))
     m.put(ConsumerConfig.RECONNECT_BACKOFF_MS_CONFIG, "10")
     m.put(ConsumerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, "100")
     overrides.foreach { case (k, v) => m.put(k, v) }
@@ -217,7 +217,7 @@ private[kafka] final class RealKafkaBroker(
     val m = new ju.HashMap[String, AnyRef]()
     m.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
     m.put(AdminClientConfig.RETRY_BACKOFF_MS_CONFIG, "10")
-    m.put(AdminClientConfig.RETRY_BACKOFF_MAX_MS_CONFIG, "100")
+    org.apache.spark.sql.kafka010.sparky.KafkaVersionCompat.retryBackoffMaxMsConfig.foreach(m.put(_, "100"))
     m.put(AdminClientConfig.RECONNECT_BACKOFF_MS_CONFIG, "10")
     m.put(AdminClientConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, "100")
     overrides.foreach { case (k, v) => m.put(k, v) }

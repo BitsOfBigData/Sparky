@@ -4,7 +4,7 @@ import java.time.Duration
 import java.util.concurrent.{CompletableFuture, Future}
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.kafka.clients.consumer.{ConsumerGroupMetadata, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{Callback, Producer, ProducerRecord, RecordMetadata}
@@ -141,7 +141,7 @@ private[kafka] final class InMemoryProducer[K, V](
 
   override def metrics(): java.util.Map[MetricName, _ <: Metric] = java.util.Collections.emptyMap()
 
-  override def clientInstanceId(timeout: Duration): Uuid =
+  def clientInstanceId(timeout: Duration): Uuid =
     throw new IllegalStateException("Telemetry is not enabled (sparky-kafka in-memory producer)")
 
   override def close(): Unit = close(Duration.ZERO)

@@ -1,6 +1,6 @@
 package com.bitsofbigdata.sparky.kafka
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.{KafkaBroker, SparkyKafka}
 import org.apache.kafka.clients.admin.Admin

@@ -7,7 +7,7 @@ import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import java.util.regex.Pattern
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions}
 import org.apache.kafka.clients.admin.{ListConsumerGroupOffsetsSpec, ListOffsetsOptions, NewTopic, OffsetSpec, RecordsToDelete}
@@ -56,7 +56,7 @@ class SparkyKafkaSpec extends AnyFunSuite {
     assert(md.offset == 0 && md.partition == 0 && md.timestamp == 1234L && calledBack == Seq(0L))
 
     val c = consumer(b, "g")
-    c.subscribe(java.util.List.of("orders"))
+    c.subscribe(java.util.Collections.singletonList("orders"))
     val records = c.poll(Duration.ZERO).asScala.toSeq
     assert(records.map(r => (r.key, r.value, r.offset, r.timestamp)) == Seq(("o-1", "{\"amount\":5}", 0L, 1234L)))
     assert(new String(records.head.headers.lastHeader("trace").value, UTF_8) == "t-1")
@@ -91,7 +91,7 @@ class SparkyKafkaSpec extends AnyFunSuite {
     cp.put("key.deserializer", classOf[StringDeserializer].getName)
     cp.put("value.deserializer", classOf[StringDeserializer].getName)
     val c = b.createConsumer[String, String](cp)
-    c.subscribe(java.util.List.of("p"))
+    c.subscribe(java.util.Collections.singletonList("p"))
     assert(values(c) == Seq("v"))
   }
 
@@ -100,15 +100,15 @@ class SparkyKafkaSpec extends AnyFunSuite {
     val p = strings(b)
     p.send(new ProducerRecord("t", "k", "old"))
     val latest = consumer(b, "g1", "auto.offset.reset" -> "latest")
-    latest.subscribe(java.util.List.of("t"))
+    latest.subscribe(java.util.Collections.singletonList("t"))
     assert(values(latest).isEmpty)
     p.send(new ProducerRecord("t", "k", "new"))
     assert(values(latest) == Seq("new"))
     val earliest = consumer(b, "g2")
-    earliest.subscribe(java.util.List.of("t"))
+    earliest.subscribe(java.util.Collections.singletonList("t"))
     assert(values(earliest) == Seq("old", "new"))
     val none = consumer(b, "g3", "auto.offset.reset" -> "none")
-    none.subscribe(java.util.List.of("t"))
+    none.subscribe(java.util.Collections.singletonList("t"))
     intercept[NoOffsetForPartitionException](none.poll(Duration.ZERO))
   }
 
@@ -124,8 +124,8 @@ class SparkyKafkaSpec extends AnyFunSuite {
     }
     val c1 = consumer(b, "g")
     val c2 = consumer(b, "g")
-    c1.subscribe(java.util.List.of("t"), listener("c1"))
-    c2.subscribe(java.util.List.of("t"), listener("c2"))
+    c1.subscribe(java.util.Collections.singletonList("t"), listener("c1"))
+    c2.subscribe(java.util.Collections.singletonList("t"), listener("c2"))
     c1.poll(Duration.ZERO) // c1 alone: all 4
     val fromC2 = values(c2) // c2 joins: range assignment, c1 keeps 0-1, c2 gets 2-3
     val fromC1 = values(c1)
@@ -145,18 +145,18 @@ class SparkyKafkaSpec extends AnyFunSuite {
     val p = strings(b)
     Seq("a", "b").foreach(v => p.send(new ProducerRecord("t", "k", v)))
     val c1 = consumer(b, "g")
-    c1.subscribe(java.util.List.of("t"))
+    c1.subscribe(java.util.Collections.singletonList("t"))
     assert(values(c1) == Seq("a", "b"))
     c1.close()
     assert(b.committedOffsets("g").get(new TopicPartition("t", 0)).offset == 2)
     p.send(new ProducerRecord("t", "k", "c"))
     val c2 = consumer(b, "g", "enable.auto.commit" -> "false")
-    c2.subscribe(java.util.List.of("t"))
+    c2.subscribe(java.util.Collections.singletonList("t"))
     assert(values(c2) == Seq("c"))
     c2.close()
     assert(b.committedOffsets("g").get(new TopicPartition("t", 0)).offset == 2, "no auto-commit")
     val c3 = consumer(b, "g")
-    c3.subscribe(java.util.List.of("t"))
+    c3.subscribe(java.util.Collections.singletonList("t"))
     assert(values(c3) == Seq("c"))
     c3.commitSync(java.util.Map.of(new TopicPartition("t", 0), new OffsetAndMetadata(0)))
     c3.seek(new TopicPartition("t", 0), 1)
@@ -173,8 +173,8 @@ class SparkyKafkaSpec extends AnyFunSuite {
     p.initTransactions()
     val committed = consumer(b, "rc", "isolation.level" -> "read_committed")
     val uncommitted = consumer(b, "ru")
-    committed.subscribe(java.util.List.of("t"))
-    uncommitted.subscribe(java.util.List.of("t"))
+    committed.subscribe(java.util.Collections.singletonList("t"))
+    uncommitted.subscribe(java.util.Collections.singletonList("t"))
 
     p.beginTransaction()
     p.send(new ProducerRecord("t", "k", "a"))
@@ -224,7 +224,7 @@ class SparkyKafkaSpec extends AnyFunSuite {
     val b = SparkyExtensions.InMemoryKafka.newBroker()
     b.createTopic("t")
     val c = consumer(b, "g")
-    c.subscribe(java.util.List.of("t"))
+    c.subscribe(java.util.Collections.singletonList("t"))
     c.poll(Duration.ZERO)
     val pool = Executors.newSingleThreadExecutor()
     try {
@@ -256,21 +256,21 @@ class SparkyKafkaSpec extends AnyFunSuite {
     val c = b.createConsumer[String, String](java.util.Map.of[String, AnyRef](
       "key.deserializer", classOf[StringDeserializer], "value.deserializer", classOf[StringDeserializer]))
     val tp = new TopicPartition("t", 0)
-    c.assign(java.util.List.of(tp))
+    c.assign(java.util.Collections.singletonList(tp))
     c.seekToBeginning(Collections.emptyList())
     assert(c.poll(Duration.ZERO).asScala.map(_.value).toSeq == Seq("v"))
-    assert(c.position(tp) == 1 && c.endOffsets(java.util.List.of(tp)).get(tp) == 1L)
+    assert(c.position(tp) == 1 && c.endOffsets(java.util.Collections.singletonList(tp)).get(tp) == 1L)
     intercept[org.apache.kafka.common.errors.InvalidGroupIdException](c.commitSync())
   }
 
   test("Admin: topics, offsets, deleteRecords and group offsets; other calls are unsupported") {
     val b = SparkyExtensions.InMemoryKafka.newBroker()
     val admin = b.createAdmin()
-    admin.createTopics(java.util.List.of(new NewTopic("a", 2, 1.toShort))).all().get()
-    val e = intercept[java.util.concurrent.ExecutionException](admin.createTopics(java.util.List.of(new NewTopic("a", 2, 1.toShort))).all().get())
+    admin.createTopics(java.util.Collections.singletonList(new NewTopic("a", 2, 1.toShort))).all().get()
+    val e = intercept[java.util.concurrent.ExecutionException](admin.createTopics(java.util.Collections.singletonList(new NewTopic("a", 2, 1.toShort))).all().get())
     assert(e.getCause.isInstanceOf[TopicExistsException])
     assert(admin.listTopics().names().get().asScala == Set("a"))
-    assert(admin.describeTopics(java.util.List.of("a")).allTopicNames().get().get("a").partitions.size == 2)
+    assert(admin.describeTopics(java.util.Collections.singletonList("a")).allTopicNames().get().get("a").partitions.size == 2)
 
     val p = strings(b)
     Seq(100L, 200L, 300L).foreach(ts => p.send(new ProducerRecord("a", Integer.valueOf(0), ts, "k", s"v$ts")))
@@ -281,13 +281,13 @@ class SparkyKafkaSpec extends AnyFunSuite {
 
     admin.deleteRecords(java.util.Map.of(tp, RecordsToDelete.beforeOffset(2))).all().get()
     val c = consumer(b, "g")
-    c.assign(java.util.List.of(tp))
+    c.assign(java.util.Collections.singletonList(tp))
     assert(values(c) == Seq("v300"))
     c.commitSync()
     assert(admin.listConsumerGroupOffsets(java.util.Map.of("g", new ListConsumerGroupOffsetsSpec))
       .partitionsToOffsetAndMetadata("g").get().get(tp).offset == 3)
 
-    admin.deleteTopics(java.util.List.of("a")).all().get()
+    admin.deleteTopics(java.util.Collections.singletonList("a")).all().get()
     assert(b.topics().isEmpty)
     val u = intercept[UnsupportedOperationException](admin.describeCluster())
     assert(u.getMessage.contains("describeCluster"))

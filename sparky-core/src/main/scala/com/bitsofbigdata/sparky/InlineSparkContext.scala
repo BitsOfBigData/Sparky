@@ -80,21 +80,6 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
     super.cancelStage(stageId, reason)
   }
 
-  override def cancelJobGroup(groupId: String, reason: String): Unit = {
-    InlineJobRunner.cancelJobGroup(groupId, reason)
-    super.cancelJobGroup(groupId, reason)
-  }
-
-  override def cancelJobGroupAndFutureJobs(groupId: String, reason: String): Unit = {
-    InlineJobRunner.cancelJobGroupAndFutureJobs(groupId, reason)
-    super.cancelJobGroupAndFutureJobs(groupId, reason)
-  }
-
-  override def cancelJobsWithTag(tag: String, reason: String): Unit = {
-    InlineJobRunner.cancelJobsWithTag(tag, reason)
-    super.cancelJobsWithTag(tag, reason)
-  }
-
   override def cancelAllJobs(): Unit = {
     InlineJobRunner.cancelAll("cancelAllJobs")
     super.cancelAllJobs()

@@ -102,9 +102,10 @@ class IcebergOptimizationsSpec extends AnyFunSuite {
     // Metadata tables (snapshots) still work through Iceberg's native reader
     val snaps = spark.sql("SELECT snapshot_id, operation FROM default.opt_dml_t.snapshots ORDER BY committed_at").collect()
     assert(snaps.length == 6)
-    // Time travel to snapshot 0 sees the original 2 rows (both DataFrame option and SQL VERSION AS OF)
+    // Time travel to snapshot 0 sees the original 2 rows (DataFrame option and SQL VERSION AS OF)
     val firstSnapId = snaps.head.getLong(0)
-    val historicalOpt = spark.read.option("versionAsOf", firstSnapId.toString).table("opt_dml_t")
+    val optKey = if (org.apache.spark.SPARK_VERSION.startsWith("3.")) "snapshot-id" else "versionAsOf"
+    val historicalOpt = spark.read.option(optKey, firstSnapId.toString).table("opt_dml_t")
       .as[(Int, String, Int)].collect().sorted.toSeq
     assert(historicalOpt == Seq((1, "a", 10), (2, "b", 20)))
     val historicalSql = spark.sql(s"SELECT * FROM opt_dml_t VERSION AS OF $firstSnapId")

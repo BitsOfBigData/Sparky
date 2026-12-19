@@ -3,7 +3,7 @@ package com.bitsofbigdata.sparky
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.spark.sql.catalyst.plans.physical.SinglePartition
 import org.apache.spark.sql.catalyst.rules.Rule
@@ -113,8 +113,8 @@ object SparkySettingsCheck {
 
   def misconfigured(conf: SQLConf, what: String): Unit = {
     val message = s"sparky: SingleStageRule is on but the profile's settings are not: $what. " +
-      "Create the session with SparkySession.builder() or pass the whole profile as JVM options " +
-      "(Profile.javaOptions); otherwise queries run like stock Spark."
+      "Create the session with SparkySession.builder() without overriding single-partition settings; " +
+      "otherwise queries run like stock Spark."
     if (SparkyConf.strict(conf)) throw new IllegalStateException(message)
     if (warned.compareAndSet(false, true)) {
       log.warn(message)

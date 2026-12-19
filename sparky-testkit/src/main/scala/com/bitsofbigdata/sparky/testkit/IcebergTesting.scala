@@ -27,6 +27,14 @@ object IcebergTesting {
     table
   }
 
+  /** Java bridge (Spark 3.5's `CreateTableWriter.partitionedBy` lacks `@varargs`). */
+  def writeIcebergJava(df: DataFrame, table: String, partitionBy: Array[String]): String =
+    try writeIceberg(df, table, Option(partitionBy).map(_.toSeq).getOrElse(Nil))
+    catch {
+      case e: org.apache.spark.sql.catalyst.analysis.TableAlreadyExistsException =>
+        throw new IllegalStateException("Iceberg table already exists: " + table, e)
+    }
+
   /** Appends `df` to an existing Iceberg table `table`. */
   def appendIceberg(df: DataFrame, table: String): Unit =
     df.writeTo(table).append()

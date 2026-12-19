@@ -3,7 +3,7 @@ package com.bitsofbigdata.sparky.kafka
 import java.{util => ju}
 import java.time.Duration
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.{DockerKafkaBuilder, KafkaBroker, KafkaImage, SparkyDockerKafka}

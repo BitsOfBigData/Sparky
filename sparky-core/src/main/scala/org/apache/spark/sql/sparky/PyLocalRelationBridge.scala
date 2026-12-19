@@ -7,7 +7,6 @@ import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.plans.logical.LocalRelation
 import org.apache.spark.sql.catalyst.types.DataTypeUtils
-import org.apache.spark.sql.classic.{Dataset => ClassicDataset, SparkSession => ClassicSparkSession}
 import org.apache.spark.sql.execution.python.EvaluatePython
 import org.apache.spark.sql.types.{DataType, StructType}
 
@@ -49,8 +48,7 @@ object PyLocalRelationBridge {
         val fromJava = EvaluatePython.makeFromJava(schema)
         toInternalRows(decoded, fromJava)
       }
-    val classicSpark = spark.asInstanceOf[ClassicSparkSession]
-    ClassicDataset.ofRows(classicSpark, LocalRelation(attrs, rows))
+    SparkSessionCompat.datasetOfRows(spark, LocalRelation(attrs, rows))
   }
 
   private def toInternalRows(

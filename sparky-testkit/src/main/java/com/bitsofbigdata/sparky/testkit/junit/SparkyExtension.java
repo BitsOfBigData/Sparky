@@ -4,6 +4,7 @@ import java.util.Optional;
 
 import com.bitsofbigdata.sparky.KafkaBroker;
 import com.bitsofbigdata.sparky.Profile;
+import com.bitsofbigdata.sparky.ProfileLevel;
 import com.bitsofbigdata.sparky.SparkyComponents;
 import com.bitsofbigdata.sparky.SparkyExtensions;
 import com.bitsofbigdata.sparky.SparkyProfiles;
@@ -116,8 +117,17 @@ public final class SparkyExtension implements BeforeEachCallback, AfterEachCallb
 
     private static Profile resolveProfile(SparkyTest cfg) {
         if (cfg == null) return SparkyTestSession.defaultProfile();
+        ProfileLevel[] levels = cfg.profile();
+        if (levels.length > 1) {
+            throw new IllegalArgumentException(
+                "sparky-testkit: @SparkyTest(profile = ...) accepts at most one ProfileLevel, got " + levels.length);
+        }
         SparkyComponents[] components = cfg.components();
-        return SparkyProfiles.of(cfg.profile(), components);
+        if (levels.length == 0) {
+            if (components.length == 0) return SparkyTestSession.defaultProfile();
+            return SparkyProfiles.envConfigured(SparkyProfiles.planRewrites(components));
+        }
+        return SparkyProfiles.of(levels[0], components);
     }
 
     @SuppressWarnings("unchecked")

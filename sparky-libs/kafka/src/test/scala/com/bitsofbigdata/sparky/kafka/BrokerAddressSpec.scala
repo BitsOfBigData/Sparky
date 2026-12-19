@@ -6,7 +6,7 @@ import java.util.concurrent.ExecutionException
 import scala.concurrent.{Await, Future}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration._
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions}
 import org.apache.kafka.clients.admin.NewTopic
@@ -58,7 +58,7 @@ class BrokerAddressSpec extends AnyFunSuite {
       c.put("group.id", "g")
       c.put("auto.offset.reset", "earliest")
       val consumer = kafka.createConsumer[String, String](c)
-      consumer.subscribe(java.util.List.of("t"))
+      consumer.subscribe(java.util.Collections.singletonList("t"))
       assert(consumer.poll(java.time.Duration.ZERO).asScala.map(_.value).toSeq == Seq("to-b"))
       consumer.close()
     } finally { a.close(); b.close() }
@@ -109,7 +109,7 @@ class BrokerAddressSpec extends AnyFunSuite {
     val b = kafka.newBroker(java.util.Map.of("num.partitions", "3", "log.message.timestamp.type", "LogAppendTime"))
     try {
       send(b.bootstrapServers, "auto", "v")
-      assert(b.createAdmin().describeTopics(java.util.List.of("auto")).allTopicNames().get().get("auto").partitions().size == 3)
+      assert(b.createAdmin().describeTopics(java.util.Collections.singletonList("auto")).allTopicNames().get().get("auto").partitions().size == 3)
       val before = System.currentTimeMillis()
       val p = b.createProducer(new StringSerializer, new StringSerializer)
       val md = p.send(new ProducerRecord("auto", null, 1000L, "k", "v")).get()
@@ -133,7 +133,7 @@ class BrokerAddressSpec extends AnyFunSuite {
     val b = kafka.newBroker()
     try {
       b.createTopic("appended", 1, java.util.Map.of("message.timestamp.type", "LogAppendTime"))
-      b.createAdmin().createTopics(java.util.List.of(
+      b.createAdmin().createTopics(java.util.Collections.singletonList(
         new NewTopic("appended-admin", 2, 1.toShort).configs(java.util.Map.of("message.timestamp.type", "LogAppendTime")))).all().get()
       val p = b.createProducer(new StringSerializer, new StringSerializer)
       Seq("appended", "appended-admin", "created").foreach(t => p.send(new ProducerRecord(t, null, 1000L, "k", "v")).get())
@@ -155,7 +155,7 @@ class BrokerAddressSpec extends AnyFunSuite {
     try {
       val topic = intercept[ConfigException](b.createTopic("t", 1, java.util.Map.of("cleanup.policy", "compact")))
       assert(topic.getMessage.contains("unsupported topic setting(s) cleanup.policy"), topic.getMessage)
-      val admin = intercept[ExecutionException](b.createAdmin().createTopics(java.util.List.of(
+      val admin = intercept[ExecutionException](b.createAdmin().createTopics(java.util.Collections.singletonList(
         new NewTopic("t", 1, 1.toShort).configs(java.util.Map.of("retention.ms", "1")))).all().get())
       assert(admin.getCause.isInstanceOf[ConfigException], admin.getCause)
     } finally b.close()
@@ -180,6 +180,20 @@ class BrokerAddressSpec extends AnyFunSuite {
           assert(values(b, "out").sorted == (1 to 20).map(n => s"job$i-$n").sorted, b)
         }
       } finally brokers.foreach(_.close())
+
+      // A plain SparkSession.builder() has no Sparky Kafka extension: sparkykafka:// fails loudly instead of hanging.
+      val plainBroker = kafka.newBroker()
+      try {
+        val ex = intercept[Exception] {
+          spark.read.format("kafka")
+            .option("kafka.bootstrap.servers", plainBroker.bootstrapServers)
+            .option("subscribe", "t")
+            .load()
+            .collect()
+        }
+        val chain = Iterator.iterate[Throwable](ex)(_.getCause).takeWhile(_ != null).map(t => s"${t.getClass.getSimpleName}: ${t.getMessage}").mkString(" -> ")
+        assert(chain.contains("Invalid url") || chain.contains("No resolvable bootstrap urls") || chain.contains("sparkykafka"), chain)
+      } finally plainBroker.close()
     } finally spark.stop()
   }
 }

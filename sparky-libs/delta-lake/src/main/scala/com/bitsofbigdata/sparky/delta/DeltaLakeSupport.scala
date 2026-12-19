@@ -10,7 +10,8 @@ class DeltaLakeSupport extends ComponentSupport {
   override def component: SparkyComponents = SparkyComponents.DELTA_LAKE
 
   override def groups(level: ProfileLevel): Seq[ConfGroup] =
-    DeltaConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
+    if (level == ProfileLevel.STOCK) stockWiringGroup.toSeq
+    else DeltaConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
 
   override def claimsDefaultCatalog: Boolean = true
 

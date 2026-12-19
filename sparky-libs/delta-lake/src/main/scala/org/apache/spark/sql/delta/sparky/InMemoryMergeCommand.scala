@@ -9,8 +9,8 @@ import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.catalog.CatalogTable
 import org.apache.spark.sql.catalyst.expressions.{Attribute, AttributeReference, BindReferences, EqualTo, Expression, GenericInternalRow, InterpretedMutableProjection, InterpretedUnsafeProjection, JoinedRow, Literal, Predicate, PredicateHelper, UnsafeRow}
 import org.apache.spark.sql.catalyst.plans.logical.{DeltaMergeIntoClause, DeltaMergeIntoMatchedClause, DeltaMergeIntoMatchedDeleteClause, DeltaMergeIntoMatchedUpdateClause, DeltaMergeIntoNotMatchedBySourceClause, DeltaMergeIntoNotMatchedBySourceDeleteClause, DeltaMergeIntoNotMatchedBySourceUpdateClause, DeltaMergeIntoNotMatchedClause, LocalRelation, LogicalPlan}
-import org.apache.spark.sql.classic.{Dataset, SparkSession => ClassicSession}
 import org.apache.spark.sql.delta.{DeltaErrors, DeltaOperations, NumRecordsStats, OptimisticTransaction, RowTracking}
+import org.apache.spark.sql.sparky.SparkSessionCompat
 import org.apache.spark.sql.delta.actions.{AddFile, FileAction}
 import org.apache.spark.sql.delta.commands.{MergeIntoCommand, MergeIntoCommandBase}
 import org.apache.spark.sql.delta.commands.merge.MergeIntoMaterializeSourceReason
@@ -51,7 +51,7 @@ case class InMemoryMergeCommand(
     migratedSchema: Option[StructType],
     trackHighWaterMarks: Set[String],
     schemaEvolutionEnabled: Boolean)
-  extends MergeIntoCommandBase with PredicateHelper {
+  extends MergeIntoCommandBase with PredicateHelper with InMemoryMergeCompat {
 
   override val output: Seq[Attribute] = Seq(
     AttributeReference("num_affected_rows", LongType)(),
@@ -115,7 +115,7 @@ case class InMemoryMergeCommand(
     }
   }
 
-  private def classic(spark: SparkSession): ClassicSession = spark.asInstanceOf[ClassicSession]
+  private def classic(spark: SparkSession): SparkSessionCompat.ClassicSession = SparkSessionCompat.requireClassic(spark)
 
   private def mergeInMemory(spark: SparkSession, txn: OptimisticTransaction, state: DriverTableState): Seq[FileAction] = {
     val scanStart = System.nanoTime()
@@ -123,10 +123,10 @@ case class InMemoryMergeCommand(
     val index = new DriverStateFileIndex(spark, targetFileIndex.path, state, Nil)
     val targetPlan = buildTargetPlanWithIndex(spark, index, Nil)
     val targetAttrs = targetPlan.output
-    val targetDF = Dataset.ofRows(classic(spark), targetPlan).select((targetAttrs.map(a => InMemoryRewrite.quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
+    val targetDF = SparkSessionCompat.datasetOfRows(spark, targetPlan).select((targetAttrs.map(a => InMemoryRewrite.quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
     val targetRows = targetDF.queryExecution.executedPlan.executeCollect()
     val sourceAttrs = source.output
-    val sourceRows = Dataset.ofRows(classic(spark), source).queryExecution.executedPlan.executeCollect()
+    val sourceRows = SparkSessionCompat.datasetOfRows(spark, source).queryExecution.executedPlan.executeCollect()
     metrics("numSourceRows").set(sourceRows.length.toLong)
 
     val n = targetAttrs.size
@@ -248,7 +248,7 @@ case class InMemoryMergeCommand(
     val removed = removedAdds.map(_.removeWithTimestamp(System.currentTimeMillis(), dataChange = true))
     val added =
       if (out.isEmpty) Nil
-      else writeFiles(spark, txn, Dataset.ofRows(classic(spark), LocalRelation(targetAttrs.map(_.asInstanceOf[Attribute]), out.toSeq)))
+      else writeFiles(spark, txn, SparkSessionCompat.datasetOfRows(spark, LocalRelation(targetAttrs.map(_.asInstanceOf[Attribute]), out.toSeq)))
     val (removedBytes, removedPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(removedAdds)
     val (addedBytes, addedPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(added)
     val (_, afterSkippingPartitions) = MergeIntoCommandBase.totalBytesAndDistinctPartitionValues(state.files)
@@ -288,7 +288,7 @@ case class InMemoryMergeCommand(
     val s = org.apache.spark.sql.catalyst.expressions.AttributeSet(sourceAttrs)
     def hashable(e: Expression) = e.dataType match {
       case BooleanType | ByteType | ShortType | IntegerType | LongType | DateType | TimestampType | TimestampNTZType | BinaryType => true
-      case st: StringType => st.supportsBinaryEquality
+      case st: StringType => SparkSessionCompat.supportsBinaryEquality(st)
       case _ => false
     }
     val keys = mutable.ArrayBuffer.empty[(Expression, Expression)]
@@ -307,7 +307,7 @@ case class InMemoryMergeCommand(
 
   /** Delta's `commitAndRecordStats` (private there), with the actions computed in memory. */
   private def commit(spark: SparkSession, txn: OptimisticTransaction, mergeActions: Seq[FileAction], startTime: Long): Unit = {
-    setOperationNumSourceRowsMetric()
+    compatSetOperationNumSourceRowsMetric()
     metrics("executionTimeMs").set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))
     txn.registerSQLMetrics(spark, metrics)
     val finalActions = createSetTransaction(spark, targetDeltaLog).toSeq ++ mergeActions
@@ -317,7 +317,7 @@ case class InMemoryMergeCommand(
       matchedPredicates = matchedClauses.map(DeltaOperations.MergePredicate(_)),
       notMatchedPredicates = notMatchedClauses.map(DeltaOperations.MergePredicate(_)),
       notMatchedBySourcePredicates = notMatchedBySourceClauses.map(DeltaOperations.MergePredicate(_)))
-    validateNumRecords(finalActions, numRecordsStats, operation, txn.deltaLog)
+    compatValidateNumRecords(finalActions, numRecordsStats, operation, txn.deltaLog)
     val commitVersion = txn.commitIfNeeded(
       actions = finalActions, op = operation, tags = RowTracking.addPreservedRowTrackingTagIfNotSet(txn.snapshot))
     val stats = collectMergeStats(txn, MergeIntoMaterializeSourceReason.NOT_MATERIALIZED_AUTO, commitVersion, numRecordsStats)

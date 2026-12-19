@@ -1,7 +1,7 @@
 package com.bitsofbigdata.sparky.testkit
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.spark.sql.{DataFrame, Row}
 import org.apache.spark.sql.types.{ArrayType, DataType, MapType, StructType}
@@ -121,7 +121,7 @@ object DataFrameDiff {
     case null                         => "null"
     case s: Vector[_]                 => s.map(show(_, typed)).mkString("[", ", ", "]")
     case m: Map[_, _]                 => m.map { case (k, x) => s"${show(k, typed)} -> ${show(x, typed)}" }.mkString("{", ", ", "}")
-    case s: String                    => s"\"$s\""
+    case s: String                    => "\"" + s + "\""
     case other if typed               => s"$other (${other.getClass.getSimpleName})"
     case other                        => other.toString
   }

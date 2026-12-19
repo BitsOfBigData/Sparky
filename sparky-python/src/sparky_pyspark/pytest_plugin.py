@@ -12,7 +12,7 @@ from typing import Iterator, Optional
 import pytest
 
 from .kafka import InMemoryKafka, KafkaBroker
-from .session import PROFILE_ENV_VAR, normalize_profile
+from .session import PROFILE_ENV_VAR, PYTEST_CLI_PROFILE_ENV_VAR, normalize_profile
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -21,14 +21,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--sparky-profile",
         action="store",
         default=None,
-        help="Override Sparky profile: stock | singleNodeConfig | planRewrites | patchedEngine",
+        help="Select Sparky profile: stock | singleNodeConfig | planRewrites | patchedEngine",
     )
 
 
 def pytest_configure(config: pytest.Config) -> None:
     cli_profile: Optional[str] = config.getoption("--sparky-profile", default=None)
     if cli_profile:
-        os.environ[PROFILE_ENV_VAR] = normalize_profile(cli_profile)
+        normalized = normalize_profile(cli_profile)
+        os.environ[PROFILE_ENV_VAR] = normalized
+        os.environ[PYTEST_CLI_PROFILE_ENV_VAR] = normalized
+    else:
+        os.environ.pop(PYTEST_CLI_PROFILE_ENV_VAR, None)
 
 
 @pytest.fixture(scope="session")

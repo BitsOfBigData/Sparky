@@ -31,21 +31,7 @@ public final class SparkyIceberg {
 
     /** Creates a new Iceberg table named {@code table} from {@code df} and returns {@code table}. */
     public static String writeIcebergAs(Dataset<Row> df, String table, String... partitionBy) {
-        CreateTableWriter<Row> w = df.writeTo(table).using("iceberg");
-        try {
-            if (partitionBy != null && partitionBy.length > 0) {
-                Column first = functions.col(partitionBy[0]);
-                Column[] rest = Arrays.stream(partitionBy, 1, partitionBy.length)
-                        .map(functions::col)
-                        .toArray(Column[]::new);
-                w.partitionedBy(first, rest).create();
-            } else {
-                w.create();
-            }
-        } catch (org.apache.spark.sql.catalyst.analysis.TableAlreadyExistsException e) {
-            throw new IllegalStateException("Iceberg table already exists: " + table, e);
-        }
-        return table;
+        return com.bitsofbigdata.sparky.testkit.IcebergTesting.writeIcebergJava(df, table, partitionBy);
     }
 
     /** Appends {@code df} to an existing Iceberg table {@code table}. */

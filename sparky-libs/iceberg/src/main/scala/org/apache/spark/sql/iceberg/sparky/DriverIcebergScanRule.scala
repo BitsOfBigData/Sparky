@@ -58,8 +58,8 @@ class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] wit
       // Other commands (DROP, ALTER, DESCRIBE, TRUNCATE, CALL, DELETE/UPDATE/MERGE fallback, etc.): untouched.
       case _: Command => plan
       // Leaf Iceberg batch read.
-      case rel @ DataSourceV2Relation(st: SparkTable, _, _, _, _, _) =>
-        rewriteRelation(rel, st).getOrElse(rel)
+      case rel: DataSourceV2Relation if rel.table.isInstanceOf[SparkTable] =>
+        rewriteRelation(rel, rel.table.asInstanceOf[SparkTable]).getOrElse(rel)
       // Normal query node: recurse into children and any subquery expressions.
       case other =>
         val withNewChildren = other.mapChildren(transformReads)
@@ -71,7 +71,8 @@ class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] wit
 
   private val FallbackReadOptions = Set(
     "snapshot-id", "as-of-timestamp", "start-snapshot-id", "end-snapshot-id",
-    "start-timestamp", "end-timestamp", "branch", "tag"
+    "start-timestamp", "end-timestamp", "branch", "tag",
+    "versionAsOf", "timestampAsOf"
   )
 
   private def rewriteRelation(rel: DataSourceV2Relation, st: SparkTable): Option[LocalRelation] = {
@@ -80,8 +81,8 @@ class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] wit
       if (DriverIcebergState.isMetadataTable(table)) return None
       if (FallbackReadOptions.exists(rel.options.containsKey)) return None
       val maxBytes = DriverIcebergScanRule.maxBytes(session)
-      val snapOpt = DriverIcebergState.resolveSnapshot(st, isTimeTravel = rel.timeTravelSpec.isDefined, refresh = true)
-      val schema = Option(st.icebergSchema()).getOrElse(table.schema())
+      val snapOpt = DriverIcebergState.resolveSnapshot(st, isTimeTravel = IcebergSparkCompat.isTimeTravel(rel, st), refresh = true)
+      val schema = IcebergSparkCompat.resolveSchema(st, table, snapOpt)
       val caseSensitive = session.sessionState.conf.caseSensitiveAnalysis
       for {
         data <- DriverIcebergState.readSnapshot(table, snapOpt, schema, maxBytes)

@@ -3,7 +3,7 @@ package org.apache.spark.sql.delta.sparky
 import java.util.concurrent.ConcurrentHashMap
 
 import org.apache.hadoop.fs.Path
-import org.apache.spark.sql.delta.{DeltaLog, Snapshot, SnapshotDescriptor}
+import org.apache.spark.sql.delta.{DeltaLog, Snapshot}
 import org.apache.spark.sql.delta.actions.{Action, AddFile, DomainMetadata, InMemoryLogReplay, Metadata, Protocol, RemoveFile, SetTransaction}
 import org.apache.spark.sql.delta.util.FileNames
 
@@ -25,14 +25,12 @@ final case class DriverTableState(
     metadata: Metadata,
     files: IndexedSeq[AddFile],
     setTransactions: Seq[SetTransaction],
-    domainMetadata: Seq[DomainMetadata]) extends SnapshotDescriptor {
+    domainMetadata: Seq[DomainMetadata]) extends DriverTableStatePathsCompat {
 
   lazy val sizeInBytes: Long = files.iterator.map(_.size).sum
   def numOfFiles: Long = files.size.toLong
   lazy val transactions: Map[String, Long] = setTransactions.map(t => t.appId -> t.version).toMap
 
-  override def logPath: Path = deltaLog.logPath
-  override def dataPath: Path = deltaLog.dataPath
   override protected[delta] def numOfFilesIfKnown: Option[Long] = Some(numOfFiles)
   override protected[delta] def sizeInBytesIfKnown: Option[Long] = Some(sizeInBytes)
 }
@@ -99,7 +97,7 @@ object DriverTableState {
       } else None
     if (hit.isDefined) return hit
     // First use, recreated table at same path, or time-travel to an older version: replay from 0.
-    val fresh = new Replay(identity, new InMemoryLogReplay(None, None), -1L, null)
+    val fresh = new Replay(identity, DeltaSparkCompat.newInMemoryLogReplay(), -1L, null)
     advance(snapshot, fresh, deltas)
     replays.compute(key, (_, existing) => {
       if (existing == null || existing.identity != identity || existing.version <= fresh.version) fresh
@@ -127,8 +125,8 @@ object DriverTableState {
     }
     r.snapshot = CachedSnapshot(
       r.version,
-      r.replay.getProtocol.orNull,
-      r.replay.getMetadata.orNull,
+      DeltaSparkCompat.replayProtocol(r.replay),
+      DeltaSparkCompat.replayMetadata(r.replay),
       r.replay.allFiles.toIndexedSeq,
       r.replay.getTransactions.toSeq,
       r.replay.getDomainMetadatas.toSeq)

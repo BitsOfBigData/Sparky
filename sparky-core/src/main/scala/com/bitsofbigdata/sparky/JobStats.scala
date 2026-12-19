@@ -4,7 +4,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue}
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.spark.SparkContext
 import org.apache.spark.sparky.SparkInternals

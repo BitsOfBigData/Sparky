@@ -3,7 +3,7 @@ package com.bitsofbigdata.sparky.kafka
 import java.{util => ju}
 import java.time.Duration
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.{KafkaBroker, KafkaImage, SparkyExtensions}
 import org.apache.kafka.clients.producer.ProducerRecord

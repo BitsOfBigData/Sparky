@@ -5,10 +5,10 @@ nano-spark (one code base, one API).
 
 | | |
 |---|---|
-| Spark | 4.2.0 (Scala 2.13.18) |
-| Delta Lake | 4.4.1 |
-| Apache Iceberg | 1.13.0-SNAPSHOT (`iceberg-spark-runtime-4.2_2.13`, Apache Snapshots) |
-| Build | sbt 1.13, JDK 21 for forked tests/runs |
+| Spark | 4.2.0 (default), 4.1.4, 4.0.5 (Scala 2.13.18); 3.5.10 (Scala 2.13.18 &amp; 2.12.20) |
+| Delta Lake | 4.4.1 (Spark 4.0–4.2), 3.3.3 (Spark 3.5) |
+| Apache Iceberg | 1.12.0 (Spark 3.5–4.1, Maven Central), 1.13.0-SNAPSHOT (Spark 4.2, Apache Snapshots) |
+| Build | sbt 1.13, JDK 21 for forked tests/runs (`-Dspark.line=3.5\|4.0\|4.1\|4.2`) |
 
 ## Usage
 
@@ -39,9 +39,10 @@ Each level contains the previous one.
 
 | profile | what it changes | guarantee |
 |---|---|---|
+| `stock` | Plain Spark (`local[*]`), minimal active component wiring, and in-memory Kafka when on the classpath | plain Spark semantics |
 | `singleNodeConfig` | Spark settings only, for tiny data on one node (CI): no UI, `local[1]`, 1 shuffle partition, no AQE, interpreted expressions, fork-free local FS | stock Spark semantics |
-| `planRewrites` | + plan rules: `SingleStageRule` turns 1-partition shuffles into a narrow coalesce (one stage, one task) | same results as stock (conformance corpus) |
-| `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
+| `planRewrites` | + plan rules (`SingleStageRule`, `fast-rule-exec`): 1-partition shuffles become a narrow coalesce (one stage, one task) without Catalyst metering | same results as stock (conformance corpus, checked before every release) |
+| `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta/Iceberg: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
 | *(roadmap)* native engine | own engine with a Java-Streams-like API, not a SparkSession | |
 
 Components add their own tuning per level: `DELTA_LAKE` (module `sparky-delta-lake`), `ICEBERG`
@@ -52,15 +53,13 @@ for plain Spark). Two parts of `singleNodeConfig` are code, not settings: `Typed
 bug with interpreted deserializers) and the fork-free local file system; drop them with
 `profile.without("codegen", "local-fs")`.
 
-Code that builds its own session (`SparkSession.builder().getOrCreate()`): put `sparky-core` on the
-classpath and pass the profile as JVM options; `sbt "sparkyCore/run --profile planRewrites --format gradle"`
-prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the extensions do nothing.
+Sparky only touches sessions built with `SparkySession.builder()`; plain `SparkSession.builder()` sessions are never modified. If code under test calls `SparkSession.builder().getOrCreate()` itself, create the Sparky session first in test setup and Spark returns that session. If you name a profile in code, that is the one you get; if you omit `.profile(...)` or wrap your default in `SparkyProfiles.envConfigured(...)`, `-Dsparky.profile` / `SPARKY_PROFILE` decides (defaulting to `planRewrites`).
 
 ## Modules
 
 | module | published | |
 |---|---|---|
-| `sparky-core` | yes | API, profiles, plan rules, inline engine, ServiceLoader activation |
+| `sparky-core` | yes | API, profiles, plan rules, inline engine, fast rule executor |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
 | `sparky-libs/iceberg` | yes | component `ICEBERG` (driver-side snapshot cache, in-memory DML &amp; writes on `patchedEngine`) |
 | `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`), `SparkyExtensions.dockerKafka()` (pre-tuned Docker Kafka + `KafkaTap` + batch/tx helpers), and `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
@@ -71,8 +70,10 @@ prints them (`singleNodeConfig` and `planRewrites` only). Without a profile the 
 ## Build and test
 
 ```bash
-sbt test                                         # all modules, local storage
-sbt publishM2                                    # into ~/.m2 for other local projects
+sbt test                                         # default Spark 4.2, all modules, local storage
+sbt -Dspark.line=4.1 test                        # Spark 4.1 (also 4.0, 3.5)
+sbt -Dspark.line=3.5 "+test"                     # Spark 3.5 on both Scala 2.13 and 2.12
+sbt publishM2                                    # into ~/.m2 for other local projects (-Dspark.line=<line> for other lines)
 ```
 
 ## Examples

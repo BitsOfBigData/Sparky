@@ -1,6 +1,6 @@
 package org.apache.iceberg.spark.source
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.iceberg.{FileFormat, Schema, StructLike, Table}
 import org.apache.iceberg.io.FileWriterFactory

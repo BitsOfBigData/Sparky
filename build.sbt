@@ -1,31 +1,80 @@
 ThisBuild / organization := "com.bitsofbigdata"
-ThisBuild / scalaVersion := "2.13.18"
-// Releases set SPARKY_VERSION (CI, from the release branch release/<version>/spark_<x.y>).
+// Releases set SPARKY_VERSION (CI, from the release branch release/<version>).
 ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.2.0-SNAPSHOT")
 // Jar-only classpaths: class-data-sharing (AppCDS) archives cannot include classes from directories.
 ThisBuild / exportJars   := true
 
-lazy val sparkVersion          = "4.2.0"
-lazy val sparkLine             = sparkVersion.split('.').take(2).mkString(".") // in artifactIds: sparky-core-spark_4.2
-lazy val deltaVersion          = "4.4.1"
-// Apache Iceberg's Spark 4.2 runtime ships in 1.13.0 (currently published to Apache Snapshots).
-lazy val icebergVersion        = "1.13.0-SNAPSHOT"
+lazy val scala213 = "2.13.18"
+lazy val scala212 = "2.12.20"
+
+// Select target Spark minor line via SPARK_LINE or -Dspark.line (default: 4.2).
+lazy val sparkLine: String =
+  sys.props.get("spark.line").orElse(sys.env.get("SPARK_LINE")).getOrElse("4.2")
+
+lazy val sparkVersion: String = sparkLine match {
+  case "4.2" => "4.2.0"
+  case "4.1" => "4.1.4"
+  case "4.0" => "4.0.5"
+  case "3.5" => "3.5.10"
+  case other => sys.error(s"Unsupported SPARK_LINE='$other'. Supported lines: 3.5, 4.0, 4.1, 4.2.")
+}
+lazy val deltaArtifact: String = sparkLine match {
+  case "3.5" => "delta-spark"
+  case other => s"delta-spark_$other"
+}
+lazy val deltaVersion: String = sparkLine match {
+  case "3.5" => "3.3.3"
+  case _     => "4.4.1"
+}
+lazy val icebergVersion: String = sparkLine match {
+  // Apache Iceberg's Spark 4.2 runtime ships in 1.13.0 (published on Apache Snapshots).
+  case "4.2" => "1.13.0-SNAPSHOT"
+  case _     => "1.12.0"
+}
+lazy val hadoopVersion: String = sparkLine match {
+  case "4.2" => "3.5.0"
+  case "4.1" => "3.4.2"
+  case "4.0" => "3.4.1"
+  case "3.5" => "3.3.4"
+}
+lazy val kafkaVersion: String = sparkLine match {
+  case "4.2" => "3.9.2"
+  case "4.1" => "3.9.1"
+  case "4.0" => "3.9.1"
+  case "3.5" => "3.4.1"
+}
+lazy val crossScalaForLine: Seq[String] = sparkLine match {
+  case "3.5" => Seq(scala213, scala212)
+  case _     => Seq(scala213)
+}
+lazy val sparkExtraSourceDirs: Seq[String] = sparkLine match {
+  case "4.2" => Seq("scala-spark-4", "scala-spark-4.1-plus", "scala-spark-4.2")
+  case "4.1" => Seq("scala-spark-4", "scala-spark-4.1-plus", "scala-spark-pre-4.2", "scala-spark-4.1")
+  case "4.0" => Seq("scala-spark-4", "scala-spark-pre-4.1", "scala-spark-pre-4.2", "scala-spark-4.0")
+  case "3.5" => Seq("scala-spark-3", "scala-spark-pre-4.1", "scala-spark-pre-4.2", "scala-spark-3.5")
+}
+lazy val needsApacheSnapshots: Boolean = icebergVersion.endsWith("-SNAPSHOT")
+
+ThisBuild / scalaVersion := scala213
+
 lazy val scalaTestVersion      = "3.2.20"
-lazy val hadoopVersion         = "3.5.0" // Spark 4.2.0's Hadoop
 lazy val testcontainersVersion = "2.0.5"
 lazy val junitVersion          = "6.1.3"
-lazy val kafkaVersion          = "3.9.2" // Spark 4.2.0's kafka-clients
 
-ThisBuild / resolvers += "Apache Snapshots" at "https://repository.apache.org/content/repositories/snapshots"
+ThisBuild / resolvers ++= (
+  if (needsApacheSnapshots)
+    Seq("Apache Snapshots" at "https://repository.apache.org/content/repositories/snapshots")
+  else Nil
+)
 
-lazy val sparkSql       = "org.apache.spark"   %% "spark-sql"       % sparkVersion
-lazy val delta          = "io.delta"           %% s"delta-spark_$sparkLine" % deltaVersion
-lazy val iceberg        = "org.apache.iceberg" %% s"iceberg-spark-runtime-$sparkLine" % icebergVersion
-lazy val hadoopAws      = "org.apache.hadoop"  %  "hadoop-aws"      % hadoopVersion
-lazy val testcontainers      = "org.testcontainers" %  "testcontainers"       % testcontainersVersion
+lazy val sparkSql            = "org.apache.spark"   %% "spark-sql" % sparkVersion
+lazy val delta               = "io.delta"           %% deltaArtifact % deltaVersion
+lazy val iceberg             = "org.apache.iceberg" %% s"iceberg-spark-runtime-$sparkLine" % icebergVersion
+lazy val hadoopAws           = "org.apache.hadoop"  %  "hadoop-aws" % hadoopVersion
+lazy val testcontainers      = "org.testcontainers" %  "testcontainers" % testcontainersVersion
 lazy val testcontainersKafka = "org.testcontainers" %  "testcontainers-kafka" % testcontainersVersion
-lazy val junitApi       = "org.junit.jupiter"  %  "junit-jupiter-api" % junitVersion
-lazy val kafkaClients   = "org.apache.kafka"   %  "kafka-clients"   % kafkaVersion
+lazy val junitApi            = "org.junit.jupiter"  %  "junit-jupiter-api" % junitVersion
+lazy val kafkaClients        = "org.apache.kafka"   %  "kafka-clients" % kafkaVersion
 
 // Spark needs these opens on JDK 17+.
 lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx2g") ++
@@ -45,6 +94,10 @@ lazy val sparkJavaHome: Option[File] =
 Global / concurrentRestrictions += Tags.limit(Tags.ForkedTestGroup, 1)
 
 lazy val commonSettings = Seq(
+  crossScalaVersions := crossScalaForLine,
+  target             := baseDirectory.value / "target" / s"spark-$sparkLine",
+  Compile / unmanagedSourceDirectories ++= sparkExtraSourceDirs.map((Compile / sourceDirectory).value / _),
+  Test / unmanagedSourceDirectories ++= sparkExtraSourceDirs.map((Test / sourceDirectory).value / _),
   scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Xlint", "-release:17"),
   javacOptions ++= Seq("--release", "17", "-proc:none"),
   libraryDependencies += "org.scalatest" %% "scalatest" % scalaTestVersion % Test,
@@ -58,7 +111,7 @@ lazy val commonSettings = Seq(
   run / connectInput       := false
 )
 
-// Maven Central: group com.bitsofbigdata, artifactId <module>-spark_<x.y>_2.13,
+// Maven Central: group com.bitsofbigdata, artifactId <module>-spark_<x.y>_<scala>,
 // signed (sbt-pgp, key passphrase from PGP_PASSPHRASE), staged locally and released with sbt's
 // built-in Central Portal support (sonaRelease; credentials from SONATYPE_USERNAME/SONATYPE_PASSWORD).
 ThisBuild / homepage := Some(url("https://sparky.bitsofbigdata.com"))
@@ -97,10 +150,8 @@ lazy val sparkyCore = (project in file("sparky-core"))
     publishedModule,
     name := "sparky-core",
     libraryDependencies ++= Seq(sparkSql % Provided, kafkaClients % Provided),
-    Compile / mainClass := Some("com.bitsofbigdata.sparky.PrintJavaOptions"),
-    run / javaOptions := Nil,
-    // Activation through JVM options needs a fresh JVM (no SparkContext yet).
-    isolatedSuites("AutoActivationSpec", "InertExtensionsSpec", "FastRuleExecSpec")
+    // Plain-session and rule-executor tests need their own fresh JVMs (no SparkContext yet).
+    isolatedSuites("InertExtensionsSpec", "FastRuleExecSpec")
   )
 
 // Component DELTA_LAKE.
@@ -188,4 +239,8 @@ lazy val sparkyAll = (project in file("sparky-all"))
 
 lazy val root = (project in file("."))
   .aggregate(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit, sparkyAll)
-  .settings(name := "sparky", publish / skip := true)
+  .settings(
+    name := "sparky",
+    publish / skip := true,
+    crossScalaVersions := Nil
+  )

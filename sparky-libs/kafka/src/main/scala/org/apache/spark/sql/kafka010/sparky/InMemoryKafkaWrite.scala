@@ -3,7 +3,7 @@ package org.apache.spark.sql.kafka010.sparky
 import java.{util => ju}
 import java.util.concurrent.ExecutionException
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.SparkyExtensions
 import org.apache.kafka.clients.producer.{Producer, ProducerRecord}
@@ -43,7 +43,7 @@ private[kafka010] final class InMemoryKafkaDataWriter(
     if (producer == null) producer = SparkyExtensions.InMemoryKafka.createProducer[Array[Byte], Array[Byte]](producerParams)
     val r = projection(row)
     val topicName = r.getUTF8String(0)
-    if (topicName == null) throw KafkaExceptions.nullTopicInData()
+    if (topicName == null) throw KafkaSparkCompat.nullTopicInData()
     val partition: Integer = if (r.isNullAt(4)) null else r.getInt(4)
     val headers: java.lang.Iterable[Header] =
       if (r.isNullAt(3)) null
@@ -118,7 +118,7 @@ private[kafka010] object InMemoryKafkaV1Write extends CreatableRelationProvider 
     val topic = params.get(KafkaSourceProvider.TOPIC_OPTION_KEY).map(_.trim)
     val producerParams = KafkaSourceProvider.kafkaParamsForProducer(params)
     val attributes = data.queryExecution.analyzed.output
-    KafkaWriter.validateQuery(attributes, topic)
+    KafkaVersionCompat.validateQuery(attributes, producerParams, topic)
     data.queryExecution.toRdd.foreachPartition { rows =>
       val writer = new InMemoryKafkaDataWriter(topic, producerParams, attributes)
       try { rows.foreach(writer.write); writer.commit() } finally writer.close()

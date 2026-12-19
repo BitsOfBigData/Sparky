@@ -1,6 +1,6 @@
 package com.bitsofbigdata.sparky.kafka
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 /**
  * Py4J-friendly facade for in-memory Kafka brokers (`sparky-pyspark`).

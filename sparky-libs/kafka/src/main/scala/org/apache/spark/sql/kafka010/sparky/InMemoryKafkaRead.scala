@@ -5,7 +5,7 @@ import java.time.Duration
 import java.util.{Locale, UUID}
 import java.util.regex.Pattern
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.SparkyExtensions
 import org.apache.kafka.clients.admin.Admin
@@ -15,7 +15,6 @@ import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.{Row, SQLContext}
 import org.apache.spark.sql.catalyst.expressions.UnsafeRow
 import org.apache.spark.sql.catalyst.util.CaseInsensitiveMap
-import org.apache.spark.sql.classic.ClassicConversions.castToImpl
 import org.apache.spark.sql.connector.read.{Batch, InputPartition, PartitionReader, PartitionReaderFactory, Scan}
 import org.apache.spark.sql.connector.read.streaming.{ContinuousStream, MicroBatchStream}
 import org.apache.spark.sql.kafka010._
@@ -110,9 +109,9 @@ private[kafka010] final class InMemoryRangeReader(
   private val consumer = SparkyExtensions.InMemoryKafka.createConsumer[Array[Byte], Array[Byte]](executorKafkaParams)
   private val (earliest, latest, until, from) =
     try {
-      consumer.assign(ju.List.of(tp))
-      val e = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
-      val l = consumer.endOffsets(ju.List.of(tp)).get(tp).longValue
+      consumer.assign(ju.Collections.singletonList(tp))
+      val e = consumer.beginningOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
+      val l = consumer.endOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
       val u = range.untilOffset match {
         case KafkaOffsetRangeLimit.EARLIEST => e
         case KafkaOffsetRangeLimit.LATEST   => l
@@ -229,7 +228,7 @@ private[kafka010] object InMemoryKafkaScan {
       STARTING_OFFSETS_BY_TIMESTAMP_OPTION_KEY, STARTING_OFFSETS_OPTION_KEY, EarliestOffsetRangeLimit)
     val ending = getKafkaOffsetRangeLimit(params, ENDING_TIMESTAMP_OPTION_KEY,
       ENDING_OFFSETS_BY_TIMESTAMP_OPTION_KEY, ENDING_OFFSETS_OPTION_KEY, LatestOffsetRangeLimit)
-    checkOffsetLimitValidity(starting, ending)
+    KafkaSparkCompat.checkOffsetLimitValidity(starting, ending)
     (starting, ending)
   }
 }
@@ -267,7 +266,8 @@ private[kafka010] final class InMemoryKafkaRelation(
         try records.map(toRow).toVector finally records.close()
       }
     }
-    sqlContext.internalCreateDataFrame(rdd.setName("kafka (sparky in-memory)"), schema).rdd
+    org.apache.spark.sql.sparky.SparkSessionCompat.internalCreateDataFrame(
+      sqlContext, rdd.setName("kafka (sparky in-memory)"), schema).rdd
   }
 
   override def toString: String = s"InMemoryKafkaRelation(start=$startingOffsets, end=$endingOffsets)"

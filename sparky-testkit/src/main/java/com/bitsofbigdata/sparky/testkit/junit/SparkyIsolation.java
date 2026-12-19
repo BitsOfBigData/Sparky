@@ -10,7 +10,7 @@ import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.function.ThrowingSupplier;
 import scala.Option;
-import scala.jdk.javaapi.CollectionConverters;
+import com.bitsofbigdata.sparky.internal.JavaCompat;
 
 /**
  * Optional JUnit 5/6 extension and helpers to isolate tests sharing a SparkSession (see
@@ -75,7 +75,7 @@ public final class SparkyIsolation implements BeforeEachCallback, AfterEachCallb
 
     /** Runs {@code body} with runtime SQL settings, then restores previous values and returns its result. */
     public static <T> T withConf(SparkSession spark, Map<String, String> settings, ThrowingSupplier<T> body) {
-        var pairs = CollectionConverters.asScala(settings).toSeq();
+        var pairs = JavaCompat.toScalaPairs(settings);
         return Isolation.withConf(spark, pairs, () -> {
             try {
                 return body.get();

@@ -126,8 +126,8 @@ object SparkConfGroups {
   val inline: ConfGroup = ConfGroup("inline", Map(SparkyConf.InlineEnabled -> "true"))
 
   /**
-   * Profile `patchedEngine` adds this: metrics-free `RuleExecutor` loop in Analyzer and Optimizer
-   * when plan-change validation is off.
+   * Profile `planRewrites` adds this: metrics-free `RuleExecutor` loop in Analyzer and Optimizer
+   * when plan-change validation and plan-change logging are off.
    */
   val fastRuleExec: ConfGroup = ConfGroup("fast-rule-exec", Map(SparkyConf.FastRuleExecEnabled -> "true"))
 
@@ -173,12 +173,4 @@ object SparkConfGroups {
     val _ = StaticSQLConf.CATALOG_IMPLEMENTATION // static keys register when StaticSQLConf initializes
     settings(groups).filter { case (k, _) => k.startsWith("spark.sql.") && !SQLConf.isStaticConfigKey(k) }
   }
-
-  /**
-   * The profile as `-Dspark.*` JVM options. `SparkConf` loads `spark.*` system properties, so a
-   * consumer can switch production `SparkSession.builder.getOrCreate()` code to the profile from
-   * its test JVM options alone.
-   */
-  def javaOptions(settings: Map[String, String]): Seq[String] =
-    settings.toSeq.sortBy(_._1).map { case (k, v) => s"-D$k=$v" }
 }

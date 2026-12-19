@@ -54,7 +54,7 @@ def spark(tmp_path_factory) -> SparkSession:
     session = (
         SparkySession.builder
         .appName("py-iceberg-warehouse")
-        .profile("patchedEngine", components=["iceberg"])
+        .profile(sparky.env_configured(default="patchedEngine", components=["iceberg"]))
         .with_iceberg(catalog="local", warehouse=warehouse)
         .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()

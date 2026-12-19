@@ -3,7 +3,7 @@ package com.bitsofbigdata.sparky
 import java.nio.file.{Files, Path}
 import java.util.Optional
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import org.apache.spark.SparkConf
@@ -16,14 +16,18 @@ import org.slf4j.LoggerFactory
  *
  * {{{
  *   val spark = SparkySession.builder()
- *     .profile(SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE))
  *     .config("spark.sql.session.timeZone", "UTC")
  *     .getOrCreate()
  * }}}
  *
- * Only one SparkContext exists per JVM and the first `getOrCreate` wins, so create the Sparky
- * session before anything else creates one; [[Builder.getOrCreate]] fails loudly when an existing
- * session runs another profile.
+ * Profile selection follows one rule: if you name a profile in code (`.profile(SparkyProfiles.patchedEngine())`),
+ * that is the one you get; if you don't (or if you pass `SparkyProfiles.envConfigured(default)`),
+ * `-Dsparky.profile` / `SPARKY_PROFILE` decides, defaulting to `planRewrites`.
+ *
+ * Sparky only modifies sessions created through `SparkySession.builder()`; plain
+ * `SparkSession.builder()` sessions are untouched. If code under test calls
+ * `SparkSession.builder().getOrCreate()` itself, create the Sparky session first so Spark returns
+ * the existing session.
  */
 object SparkySession {
 
@@ -40,6 +44,16 @@ object SparkySession {
   /** Java-friendly [[profileOf]]. */
   def profileOfAsJava(session: SparkSession): Optional[Profile] =
     profileOf(session).map(Optional.of[Profile]).getOrElse(Optional.empty[Profile]())
+
+  private[sparky] def fixedProfileEnvWarning(profile: Profile): Option[String] =
+    if (profile.envConfigured) None
+    else {
+      SparkyProfiles.envProfileRequest.collect {
+        case (envLevel, source) if envLevel != profile.level =>
+          s"sparky: $source requests profile '${envLevel.profileName()}', but code fixed profile '${profile.name}'; " +
+            s"keeping '${profile.name}' (use SparkyProfiles.envConfigured(...) or omit .profile(...) to let the environment choose)"
+      }
+    }
 
   private def newTempWarehouse(): String = {
     val dir = Files.createTempDirectory("sparky-warehouse-")
@@ -61,15 +75,23 @@ object SparkySession {
     private var extraConfigs                     = Map.empty[String, String]
     private var extensionsCallbacks              = Vector.empty[SparkSessionExtensions => Unit]
 
-    /** The profile to run; default `SparkyProfiles.planRewrites()` (with `AUTO_DETECT`). */
-    def profile(p: Profile): Builder = { explicitProfile = Some(p); this }
+    /**
+     * The profile to run. Without `.profile(...)`, `-Dsparky.profile` / `SPARKY_PROFILE` decides,
+     * falling back to `SparkyProfiles.planRewrites()` (with `AUTO_DETECT`).
+     */
+    def profile(p: Profile): Builder = {
+      require(p != null, "sparky: profile must not be null")
+      explicitProfile = Some(p)
+      this
+    }
 
     def appName(name: String): Builder = { appName = name; this }
 
     /**
      * Kept as given, like any [[config]], so `SparkSession.builder()` -> `SparkySession.builder()`
      * is the whole change. The profile's one-partition settings stay, so `local[*]` only adds
-     * task slots (useful for tests that run at the same time); the profile's own default is `local[1]`.
+     * task slots (useful for tests that run at the same time); non-stock profiles default to `local[1]`,
+     * and `stock` defaults to `local[*]`.
      */
     def master(master: String): Builder = config("spark.master", master)
 
@@ -100,18 +122,7 @@ object SparkySession {
      * test suites running at the same time) get the same SparkContext instead of racing to build two.
      */
     def getOrCreate(): SparkSession = SparkySession.synchronized {
-      val profile = explicitProfile match {
-        case None =>
-          SparkyProfiles.resolveAutoDetect(ProfileLevel.PLAN_REWRITES, extraConfigs)
-        case Some(p) if p.autoDetected && p.autoDetectConflicts.nonEmpty && extraConfigs.nonEmpty =>
-          val reResolved = SparkyProfiles.resolveAutoDetect(p.level, extraConfigs, p.components)
-          if (reResolved.autoDetectConflicts.isEmpty) {
-            // Preserve any group customizations (.without / .plus) on core groups when catalog is disambiguated
-            val addedGroups = reResolved.groups.filterNot(g => p.groups.exists(_.name == g.name))
-            new Profile(p.level, reResolved.components, p.groups ++ addedGroups, autoDetected = true)
-          } else p
-        case Some(p) => p
-      }
+      val profile = resolveProfile()
 
       val existingSession = SparkSession.getDefaultSession.filterNot(_.sparkContext.isStopped)
       existingSession.foreach { existing =>
@@ -124,16 +135,18 @@ object SparkySession {
       }
 
       if (existingSession.isEmpty) {
+        fixedProfileEnvWarning(profile).foreach(log.warn)
         if (profile.autoDetectConflicts.size > 1) {
           ComponentSupport.logConflict(profile.level, AutoDetectResult(profile.components, profile.autoDetectConflicts))
         }
         val mode = if (profile.autoDetected) "auto-detected components" else "components"
         val loaded = if (profile.components.isEmpty) "none" else profile.components.map(_.name()).mkString(", ")
-        log.info(s"sparky: starting session with profile ${profile.name} ($mode: $loaded)")
+        log.info(s"sparky: starting session with profile ${profile.name} (from ${profile.sourceDescription}; $mode: $loaded)")
       }
 
+      val defaultMaster = if (profile.level == ProfileLevel.STOCK) "local[*]" else "local[1]"
       var options = Map("spark.app.name" -> appName)
-      if (!profile.settings.contains("spark.master")) options += "spark.master" -> "local[1]"
+      if (!profile.settings.contains("spark.master")) options += "spark.master" -> defaultMaster
       options = SparkConfGroups.merge(SparkConfGroups.merge(options, profile.settings), extraConfigs)
       if (existingSession.isEmpty && !options.contains("spark.sql.warehouse.dir")) {
         options += "spark.sql.warehouse.dir" -> newTempWarehouse()
@@ -148,16 +161,18 @@ object SparkySession {
       try {
         val b = SparkSession.builder()
         options.foreach { case (k, v) => b.config(k, v) }
+        // Sparky registers its own extensions explicitly here so plain SparkSession.builder() stays untouched.
+        if (profile.level != ProfileLevel.STOCK) {
+          b.withExtensions(ext => new SparkyExtensions().apply(ext))
+        }
+        b.withExtensions(ComponentSupport.registerAllAlwaysOnExtensions)
         extensionsCallbacks.foreach(b.withExtensions)
-        // The rules come from SparkyExtensions, which Spark loads through ServiceLoader.
         val session = b.getOrCreate()
         val wantsFastRuleExec =
           options.get(SparkyConf.FastRuleExecEnabled).exists(_.equalsIgnoreCase("true"))
         if (wantsFastRuleExec) {
-          session match {
-            case classic: org.apache.spark.sql.classic.SparkSession =>
-              org.apache.spark.sql.internal.SparkyFastSessionStateInstaller.install(classic)
-            case _ =>
+          org.apache.spark.sql.sparky.SparkSessionCompat.asClassic(session).foreach { classic =>
+            org.apache.spark.sql.internal.SparkyFastSessionStateInstaller.install(classic)
           }
         }
         val needsExtensions =
@@ -165,9 +180,7 @@ object SparkySession {
             options.get(SparkyConf.TypedArrayFixEnabled).exists(_.equalsIgnoreCase("true"))
         if (needsExtensions && !SparkyExtensions.isInstalled(session)) {
           throw new IllegalStateException(
-            "sparky: SparkyExtensions were not loaded into the session; is META-INF/services/" +
-              "org.apache.spark.sql.SparkSessionExtensionsProvider of sparky-core on the classpath (shaded jars " +
-              "must merge service files) and spark.sql.extensions.test.loadFromCp left at true?")
+            "sparky: SparkyExtensions were not installed on the session; create the session with SparkySession.builder()")
         }
         session
       } catch {
@@ -175,6 +188,35 @@ object SparkySession {
           createdInline.foreach(sc => try sc.stop() catch { case NonFatal(se) => e.addSuppressed(se) })
           throw e
       }
+    }
+
+    private def resolveProfile(): Profile = explicitProfile match {
+      case None =>
+        val (level, source) = SparkyProfiles.envProfileRequest.getOrElse((ProfileLevel.PLAN_REWRITES, "default"))
+        SparkyProfiles.resolveAutoDetect(level, extraConfigs, envConfigured = true, sourceDescription = source)
+      case Some(p) if p.autoDetected && p.autoDetectConflicts.nonEmpty && extraConfigs.nonEmpty =>
+        val reResolved = SparkyProfiles.resolveAutoDetect(
+          p.level,
+          extraConfigs,
+          p.explicitComponents,
+          envConfigured = p.envConfigured,
+          sourceDescription = p.sourceDescription)
+        if (reResolved.autoDetectConflicts.isEmpty) {
+          val added = reResolved.groups.filterNot(g => p.groups.exists(_.name == g.name))
+          val merged = (p.groups ++ added).filterNot(g => p.droppedGroups.contains(g.name))
+          new Profile(
+            p.level,
+            reResolved.components,
+            merged,
+            autoDetected = true,
+            autoDetectConflicts = Nil,
+            envConfigured = p.envConfigured,
+            sourceDescription = p.sourceDescription,
+            explicitComponents = p.explicitComponents,
+            droppedGroups = p.droppedGroups,
+            addedGroups = p.addedGroups)
+        } else p
+      case Some(p) => p
     }
   }
 }

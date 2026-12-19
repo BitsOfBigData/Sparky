@@ -14,8 +14,11 @@ class InlineSparkContextSpec extends AnyFunSuite {
 
   private def measure[T](body: => T): (T, JobCounts) = { stats; stats.measure(body) }
 
-  test("the session runs on an InlineSparkContext") {
+  test("the session runs on an InlineSparkContext and plain SparkSession.builder().getOrCreate() returns it") {
     assert(spark.sparkContext.isInstanceOf[InlineSparkContext])
+    val adopted = SparkSession.builder().appName("code-under-test").getOrCreate()
+    assert(adopted eq spark)
+    assert(adopted.sparkContext.isInstanceOf[InlineSparkContext])
   }
 
   test("queries run inline: one job, no DAGScheduler job") {
@@ -47,7 +50,7 @@ class InlineSparkContextSpec extends AnyFunSuite {
     spark.conf.set("spark.sql.ansi.enabled", "true")
     try {
       val e = intercept[ArithmeticException](spark.range(3).selectExpr("1 / (id - 1)").collect())
-      assert(e.asInstanceOf[SparkThrowable].getCondition == "DIVIDE_BY_ZERO")
+      assert(org.apache.spark.sql.sparky.SparkSessionCompat.errorCondition(e.asInstanceOf[SparkThrowable]) == "DIVIDE_BY_ZERO")
     } finally spark.conf.unset("spark.sql.ansi.enabled")
     val boom = udf((i: Long) => if (i == 2) throw new IllegalStateException("boom") else i)
     val e2 = intercept[SparkException](spark.range(3).select(boom(col("id"))).collect())

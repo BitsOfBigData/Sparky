@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky
 
 import java.util.ServiceLoader
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 /**
  * Loads the implementation of a feature that lives in an optional module (`sparky-libs/...`),
@@ -36,9 +36,12 @@ private[sparky] object SparkyLibraries {
   /** The Spark line in artifactIds (`sparky-core-spark_4.2`): the running Spark's major.minor. */
   def sparkLine: String = org.apache.spark.SPARK_VERSION.split('.').take(2).mkString(".")
 
+  /** The Scala binary version in artifactIds (`2.13` or `2.12`). */
+  def scalaBinaryVersion: String = scala.util.Properties.versionNumberString.split('.').take(2).mkString(".")
+
   def missingModule(feature: String, module: String): String = {
     val name     = s"$module-spark_$sparkLine"
-    val artifact = s"${name}_2.13"
+    val artifact = s"${name}_$scalaBinaryVersion"
     s"""sparky: $feature needs the module $module, which is not on the classpath. Add it to your build:
        |  sbt:    "$Organization" %% "$name" % "$version" % Test
        |  Gradle: testImplementation("$Organization:$artifact:$version")

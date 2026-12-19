@@ -2,9 +2,10 @@ package com.bitsofbigdata.sparky
 
 import java.util.ServiceLoader
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
+import org.apache.spark.sql.SparkSessionExtensions
 import org.slf4j.LoggerFactory
 
 /**
@@ -48,6 +49,12 @@ trait ComponentSupport {
 
   /** Adjusts resolved session options before the session is built (e.g. defaulting catalog warehouse). */
   def adjustOptions(options: Map[String, String]): Map[String, String] = options
+
+  /**
+   * Session extensions registered by `SparkySession.builder()` on every profile (including `stock`)
+   * whenever this component's Sparky module is on the classpath.
+   */
+  def registerExtensions(extensions: SparkSessionExtensions): Unit = ()
 }
 
 /** Result of classpath auto-detection: resolved components plus any conflicting catalog candidates. */
@@ -78,6 +85,10 @@ object ComponentSupport {
   def find(component: SparkyComponents): Option[ComponentSupport] = loaded.get(component)
 
   def isAvailable(component: SparkyComponents): Boolean = loaded.contains(component)
+
+  /** Registers every loaded component's always-on session extensions (e.g. in-memory Kafka). */
+  private[sparky] def registerAllAlwaysOnExtensions(extensions: SparkSessionExtensions): Unit =
+    loaded.values.toSeq.sortBy(_.component.ordinal()).foreach(_.registerExtensions(extensions))
 
   /** True when both the Sparky module and its underlying runtime library are on the classpath. */
   def isRuntimeAvailable(component: SparkyComponents): Boolean =

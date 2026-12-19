@@ -27,7 +27,6 @@ trait AnalyticsSuite extends AnyFunSuite with BeforeAndAfterEach with org.scalat
 
   protected lazy val spark: SparkSession = TestSpark.session
 
-  private val counter = new AtomicInteger()
   private val mapper = new ObjectMapper()
   private val brokers = ArrayBuffer.empty[KafkaBroker]
 
@@ -44,7 +43,7 @@ trait AnalyticsSuite extends AnyFunSuite with BeforeAndAfterEach with org.scalat
   protected def at(minutes: Int): Instant = t0.plusSeconds(minutes * 60L)
 
   protected def newAnalytics(kafkaOptions: Map[String, String] = Map.empty): Analytics = {
-    val name = s"${getClass.getSimpleName.toLowerCase}-${counter.incrementAndGet()}"
+    val name = s"${getClass.getSimpleName.toLowerCase}-${TestSpark.nextId()}"
     val broker = SparkyExtensions.InMemoryKafka.newBroker()
     brokers.synchronized(brokers += broker)
     new Analytics(IotAnalyticsConfig(
@@ -120,6 +119,9 @@ object TestSpark {
       .getOrCreate()
 
   private lazy val tmp: Path = Files.createTempDirectory("iot-analytics-tests-")
+  private val counter = new AtomicInteger()
+
+  def nextId(): Int = counter.incrementAndGet()
 
   def newPath(name: String): String = tmp.resolve(name).toString
 }

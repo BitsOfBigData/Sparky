@@ -46,7 +46,7 @@ object DriverStateReadRule extends Logging {
 
   private[sparky] def driverStateIndex(session: SparkSession, index: TahoeLogFileIndex): Option[DriverStateFileIndex] =
     try {
-      val snapshot = index.deltaLog.update(stalenessAcceptable = true, catalogTableOpt = index.catalogTableOpt)
+      val snapshot = DeltaSparkCompat.updateLog(index)
       val usable = snapshot.metadata.schema.nonEmpty &&
         snapshot.metadata.schema == index.metadata.schema &&
         snapshot.metadata.columnMappingMode == NoMapping &&

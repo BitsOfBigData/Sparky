@@ -7,8 +7,8 @@ import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.expressions.{Attribute, BindReferences, Expression, GenericInternalRow, Literal, Predicate, SubqueryExpression}
 import org.apache.spark.sql.catalyst.plans.logical.{LocalRelation, LogicalPlan}
-import org.apache.spark.sql.classic.{Dataset, SparkSession => ClassicSession}
 import org.apache.spark.sql.delta.{ColumnWithDefaultExprUtils, DeltaConfigs, DeltaTableUtils, NoMapping, OptimisticTransaction, RowTracking, Snapshot}
+import org.apache.spark.sql.sparky.SparkSessionCompat
 import org.apache.spark.sql.delta.actions.{AddFile, FileAction}
 import org.apache.spark.sql.delta.commands.DeletionVectorUtils
 import org.apache.spark.sql.functions.col
@@ -25,7 +25,7 @@ private[sparky] object InMemoryRewrite {
   def maxBytes(spark: SparkSession): Long =
     spark.sessionState.conf.getConfString(MaxBytes, (64L * 1024 * 1024).toString).toLong
 
-  def classic(spark: SparkSession): ClassicSession = spark.asInstanceOf[ClassicSession]
+  def classic(spark: SparkSession): SparkSessionCompat.ClassicSession = SparkSessionCompat.requireClassic(spark)
 
   /** Why a table / command cannot use the in-memory path (None: it can). */
   def unsupportedReason(spark: SparkSession, snapshot: Snapshot, expressions: Seq[Expression]): Option[String] = {
@@ -64,7 +64,7 @@ private[sparky] object InMemoryRewrite {
     val index = new DriverStateFileIndex(spark, path, state.copy(files = files.toIndexedSeq), Nil)
     val plan = DeltaTableUtils.replaceFileIndex(target, index)
     val attrs = plan.output
-    val df = Dataset.ofRows(classic(spark), plan).select((attrs.map(a => quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
+    val df = SparkSessionCompat.datasetOfRows(spark, plan).select((attrs.map(a => quotedCol(a.name)) :+ col("_metadata.file_path")): _*)
     val collected = df.queryExecution.executedPlan.executeCollect()
     val n = attrs.size
     val rows = collected.map { r =>
@@ -96,7 +96,7 @@ private[sparky] object InMemoryRewrite {
   /** Writes `rows` (target columns) through the transaction: Delta's writer, invariants, stats. */
   def write(spark: SparkSession, txn: OptimisticTransaction, attrs: Seq[Attribute], rows: Seq[InternalRow]): Seq[FileAction] =
     if (rows.isEmpty) Nil
-    else txn.writeFiles(Dataset.ofRows(classic(spark), LocalRelation(attrs, rows)))
+    else txn.writeFiles(SparkSessionCompat.datasetOfRows(spark, LocalRelation(attrs, rows)))
 
   /** Counter for tests and benchmarks: in-memory DML commands executed / fallen back. */
   val runs      = new java.util.concurrent.atomic.AtomicLong()

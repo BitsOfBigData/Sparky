@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
  * Verifies the A -> B -> C JUnit onboarding flow: {@link SparkyTest} annotation with injected
  * {@link SparkSession}, {@link KafkaBroker}, and {@link SparkyPaths}.
  */
-@SparkyTest(profile = ProfileLevel.PLAN_REWRITES, parallel = true)
+@SparkyTest(parallel = true)
 class SparkyAnnotationJUnitTest {
 
     @Test

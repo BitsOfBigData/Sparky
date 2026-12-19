@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.function.ThrowingSupplier;
 import scala.Option;
-import scala.jdk.javaapi.CollectionConverters;
+import com.bitsofbigdata.sparky.internal.JavaCompat;
 
 /**
  * Assertions for JUnit tests (static methods, use any of them), the same as the Scala
@@ -106,7 +106,14 @@ public final class SparkyAssertions {
         assertMaxJobs(spark, max, asSupplier(body));
     }
 
-    private record Measured<T>(T result, JobCounts counts) {
+    private static final class Measured<T> {
+        final T result;
+        final JobCounts counts;
+
+        Measured(T result, JobCounts counts) {
+            this.result = result;
+            this.counts = counts;
+        }
     }
 
     private static <T> Measured<T> measure(SparkSession spark, ThrowingSupplier<T> body) {
@@ -133,7 +140,7 @@ public final class SparkyAssertions {
     }
 
     private static scala.collection.immutable.Seq<Row> seq(List<Row> rows) {
-        return CollectionConverters.asScala(rows).toSeq();
+        return JavaCompat.toScalaSeq(rows);
     }
 
     @SuppressWarnings("unchecked")

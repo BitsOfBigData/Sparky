@@ -35,7 +35,7 @@ import org.apache.spark.sql.catalyst.plans.logical.{
   SubqueryAlias,
   View
 }
-import org.apache.spark.sql.classic.Dataset
+import org.apache.spark.sql.sparky.SparkSessionCompat
 import org.apache.spark.sql.types.{
   BinaryType,
   BooleanType,
@@ -60,15 +60,15 @@ private[sparky] object InMemoryPlanEvaluator extends PredicateHelper {
 
   def eval(spark: SparkSession, plan: LogicalPlan): IndexedSeq[InternalRow] =
     tryEval(plan).getOrElse {
-      Dataset.ofRows(InMemoryIcebergDml.classic(spark), plan).queryExecution.executedPlan.executeCollect().toIndexedSeq
+      SparkSessionCompat.datasetOfRows(spark, plan).queryExecution.executedPlan.executeCollect().toIndexedSeq
     }
 
   private def tryEval(plan: LogicalPlan): Option[IndexedSeq[InternalRow]] = plan match {
     case SubqueryAlias(_, child) => tryEval(child)
-    case View(_, _, child, _)    => tryEval(child)
+    case v: View                 => tryEval(v.child)
 
-    case LocalRelation(_, data, _, _) =>
-      Some(data.toIndexedSeq)
+    case lr: LocalRelation =>
+      Some(lr.data.toIndexedSeq)
 
     case Filter(cond, child) if !hasSubquery(cond) =>
       tryEval(child).map { rows =>
@@ -91,7 +91,7 @@ private[sparky] object InMemoryPlanEvaluator extends PredicateHelper {
 
     case mr @ MergeRows(isSrcPresent, isTgtPresent, matched, notMatched, notMatchedBySource, checkCard, _, child)
         if !hasSubquery(isSrcPresent) && !hasSubquery(isTgtPresent) &&
-           !mr.instructions.exists(i => hasSubquery(i.condition) || i.outputs.exists(_.exists(hasSubquery))) =>
+           !(matched ++ notMatched ++ notMatchedBySource).exists(i => hasSubquery(i.condition) || i.outputs.exists(_.exists(hasSubquery))) =>
       tryEval(child).map { rows =>
         evalMergeRows(mr, child.output, rows)
       }
@@ -242,8 +242,8 @@ private[sparky] object InMemoryPlanEvaluator extends PredicateHelper {
 
     def compileInstrs(instrs: Seq[MergeRows.Instruction]): Array[CompiledInstr] =
       instrs.map {
-        case MergeRows.Keep(_, c, exprs) =>
-          CompiledKeep(compilePredicate(c, attrs), compileProjection(exprs, attrs))
+        case k: MergeRows.Keep =>
+          CompiledKeep(compilePredicate(k.condition, attrs), compileProjection(k.output, attrs))
         case MergeRows.Discard(c) =>
           CompiledDiscard(compilePredicate(c, attrs))
         case MergeRows.Split(c, out1, out2) =>
@@ -304,7 +304,7 @@ private[sparky] object InMemoryPlanEvaluator extends PredicateHelper {
     def hashable(e: Expression): Boolean = e.dataType match {
       case BooleanType | ByteType | ShortType | IntegerType | LongType | DateType |
            TimestampType | TimestampNTZType | BinaryType => true
-      case st: StringType => st.supportsBinaryEquality
+      case st: StringType => SparkSessionCompat.supportsBinaryEquality(st)
       case _ => false
     }
     val keys = mutable.ArrayBuffer.empty[(Expression, Expression)]

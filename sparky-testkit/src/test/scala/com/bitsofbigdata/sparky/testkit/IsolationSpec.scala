@@ -4,7 +4,6 @@ import java.nio.file.Files
 
 import com.bitsofbigdata.sparky.{SparkyComponents, SparkyExtensions, SparkyProfiles}
 import org.apache.spark.sql.SparkSession
-import org.apache.spark.sql.execution.streaming.runtime.MemoryStream
 import org.scalatest.funsuite.AnyFunSuite
 
 /** The building blocks used one by one: shared session, Isolation, TestPaths. */
@@ -38,11 +37,7 @@ class IsolationSpec extends AnyFunSuite {
       spark.range(3).write.saveAsTable("leaked_table")
       spark.sql("CREATE DATABASE leaked_db")
       spark.sql("CREATE TABLE leaked_db.t (id INT) USING parquet")
-      implicit val sqlContext: org.apache.spark.sql.SQLContext = spark.sqlContext
-      import spark.implicits._
-      val input = MemoryStream[Int]
-      input.addData(1, 2)
-      input.toDF().writeStream.format("memory").queryName("leaked_stream").start()
+      spark.readStream.format("rate").load().writeStream.format("memory").queryName("leaked_stream").start()
       assert(spark.streams.active.nonEmpty)
     }
     assert(spark.conf.get("spark.sql.shuffle.partitions") == before)

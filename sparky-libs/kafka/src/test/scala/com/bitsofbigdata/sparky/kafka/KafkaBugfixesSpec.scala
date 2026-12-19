@@ -3,7 +3,7 @@ package com.bitsofbigdata.sparky.kafka
 import java.time.Duration
 import java.util.{Collections, Properties}
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.SparkyExtensions
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
@@ -89,7 +89,9 @@ class KafkaBugfixesSpec extends AnyFunSuite {
   }
 
   test("Spark Kafka read inside SQL subquery routes to in-memory broker") {
-    val spark = SparkSession.builder().master("local[2]").appName("kafka-bugfixes")
+    val spark = com.bitsofbigdata.sparky.SparkySession.builder()
+      .profile(com.bitsofbigdata.sparky.SparkyProfiles.stock(com.bitsofbigdata.sparky.SparkyComponents.NONE))
+      .master("local[2]").appName("kafka-bugfixes")
       .config("spark.ui.enabled", "false").getOrCreate()
     val kafka = SparkyExtensions.InMemoryKafka.newBroker()
     try {

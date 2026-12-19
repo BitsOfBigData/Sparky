@@ -16,7 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * {@code SparkyPaths}):
  *
  * <pre>{@code
- * @SparkyTest(profile = ProfileLevel.PATCHED_ENGINE, parallel = true)
+ * @SparkyTest(parallel = true)
  * class OrderPipelineTest {
  *     @Test
  *     void aggregatesOrders(SparkSession spark, KafkaBroker kafka, SparkyPaths paths) {
@@ -28,11 +28,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * }
  * }</pre>
  *
+ * <p>Profile selection follows Sparky's rule: omit {@code profile} and {@code -Dsparky.profile} /
+ * {@code SPARKY_PROFILE} decides (defaulting to {@code PLAN_REWRITES}); name a {@code profile}
+ * (e.g. {@code @SparkyTest(profile = ProfileLevel.PATCHED_ENGINE)}) to pin it in code.</p>
+ *
  * <p>Each test gets automatic session isolation (and its own {@code newSession()} when
  * {@code parallel = true}), fresh never-reused {@code SparkyPaths}, and an auto-closing in-memory
  * {@code KafkaBroker} whenever a {@code @BeforeEach}, {@code @Test}, or {@code @AfterEach} method
- * requests one (all lifecycle methods of a test receive the same per-test instances).
- * {@code -Dsparky.profile} / {@code SPARKY_PROFILE} still overrides the profile from the build.</p>
+ * requests one (all lifecycle methods of a test receive the same per-test instances).</p>
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -40,12 +43,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 @ExtendWith(SparkyExtension.class)
 public @interface SparkyTest {
 
-    /** Sparky profile level (default: {@code PLAN_REWRITES}); overridden by {@code -Dsparky.profile} / {@code SPARKY_PROFILE}. */
-    ProfileLevel profile() default ProfileLevel.PLAN_REWRITES;
+    /**
+     * Optional fixed Sparky profile level. When omitted (empty), {@code -Dsparky.profile} /
+     * {@code SPARKY_PROFILE} decides (defaulting to {@code PLAN_REWRITES}). When specified
+     * (at most one value, e.g. {@code profile = ProfileLevel.PATCHED_ENGINE}), that profile is fixed.
+     */
+    ProfileLevel[] profile() default {};
 
     /**
-     * Components to wire in. When empty (default), {@code DELTA_LAKE} is added automatically if
-     * {@code delta-spark} is on the test classpath.
+     * Components to wire in. When empty (default), active runtimes on the test classpath are
+     * auto-detected ({@code AUTO_DETECT}).
      */
     SparkyComponents[] components() default {};
 

@@ -1,21 +1,25 @@
 package com.bitsofbigdata.sparky
 
 import scala.annotation.varargs
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.spark.sql.SparkSession
 
 /**
  * A level plus the components it wires in, resolved to named groups of settings. Immutable;
- * built by [[SparkyProfiles]] and applied by [[SparkySession.builder]] (or as JVM options with
- * [[javaOptions]] for code that creates its own session).
+ * built by [[SparkyProfiles]] and applied by [[SparkySession.builder]].
  */
 final class Profile private[sparky] (
     val level: ProfileLevel,
     val components: Seq[SparkyComponents],
     val groups: Seq[ConfGroup],
     val autoDetected: Boolean = false,
-    val autoDetectConflicts: Seq[SparkyComponents] = Nil) {
+    val autoDetectConflicts: Seq[SparkyComponents] = Nil,
+    val envConfigured: Boolean = false,
+    val sourceDescription: String = "code",
+    private[sparky] val explicitComponents: Seq[SparkyComponents] = Nil,
+    private[sparky] val droppedGroups: Set[String] = Set.empty,
+    private[sparky] val addedGroups: Seq[ConfGroup] = Nil) {
 
   def name: String = level.profileName()
 
@@ -41,37 +45,46 @@ final class Profile private[sparky] (
       settings.filter(_._1.startsWith("spark.sparky."))
   }
 
-  /** The profile without some groups (ablation, or opting out of e.g. `codegen` or `local-fs`). */
+  /**
+   * The profile without some groups (ablation, or opting out of e.g. `codegen` or `local-fs`).
+   * On an `envConfigured` profile, groups absent from the environment-selected level are ignored.
+   */
   @varargs def without(groupNames: String*): Profile = {
-    val unknown = groupNames.filterNot(this.groupNames.contains)
-    require(unknown.isEmpty, s"profile $name has no group ${unknown.mkString(", ")} (groups: ${this.groupNames.mkString(", ")})")
-    new Profile(level, components, groups.filterNot(g => groupNames.contains(g.name)), autoDetected, autoDetectConflicts)
+    if (!envConfigured) {
+      val unknown = groupNames.filterNot(this.groupNames.contains)
+      require(unknown.isEmpty, s"profile $name has no group ${unknown.mkString(", ")} (groups: ${this.groupNames.mkString(", ")})")
+    }
+    new Profile(
+      level,
+      components,
+      groups.filterNot(g => groupNames.contains(g.name)),
+      autoDetected,
+      autoDetectConflicts,
+      envConfigured,
+      sourceDescription,
+      explicitComponents,
+      droppedGroups ++ groupNames,
+      addedGroups.filterNot(g => groupNames.contains(g.name)))
   }
 
   /** The profile plus extra groups (e.g. [[SparkConfGroups.singlePassAnalyzer]]); replaces any group with the same name. */
   @varargs def plus(extra: ConfGroup*): Profile = {
     val extraNames = extra.map(_.name).toSet
-    new Profile(level, components, groups.filterNot(g => extraNames.contains(g.name)) ++ extra, autoDetected, autoDetectConflicts)
+    new Profile(
+      level,
+      components,
+      groups.filterNot(g => extraNames.contains(g.name)) ++ extra,
+      autoDetected,
+      autoDetectConflicts,
+      envConfigured,
+      sourceDescription,
+      explicitComponents,
+      droppedGroups -- extraNames,
+      addedGroups.filterNot(g => extraNames.contains(g.name)) ++ extra)
   }
 
   /** Needs an [[InlineSparkContext]], which only [[SparkySession.builder]] creates. */
   def needsInlineContext: Boolean = groups.contains(SparkConfGroups.inline)
-
-  /**
-   * The profile as `-Dspark.*` JVM options: `SparkConf` loads `spark.*` system properties, and the
-   * Sparky extensions load through ServiceLoader, so unchanged `SparkSession.builder().getOrCreate()`
-   * code runs with the profile. Not possible when `inline` is enabled (needs its own SparkContext).
-   */
-  def javaOptions: Seq[String] = {
-    require(!needsInlineContext,
-      s"sparky: profile $name needs SparkySession.builder() (inline execution cannot be activated through JVM options; use without(\"inline\") or planRewrites)")
-    if (autoDetectConflicts.size > 1) {
-      ComponentSupport.logConflict(level, AutoDetectResult(components, autoDetectConflicts))
-    }
-    SparkConfGroups.javaOptions(settings)
-  }
-
-  def javaOptionsAsJava: java.util.List[String] = javaOptions.asJava
 
   /** True when `session` runs with this profile's level and (at least) its components. */
   def isActiveIn(session: SparkSession): Boolean = {

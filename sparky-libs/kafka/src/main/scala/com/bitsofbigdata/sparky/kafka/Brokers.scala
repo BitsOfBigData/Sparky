@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky.kafka
 
 import java.util.concurrent.ConcurrentHashMap
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.kafka.common.config.ConfigException
 

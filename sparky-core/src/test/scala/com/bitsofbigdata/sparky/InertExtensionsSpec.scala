@@ -5,18 +5,19 @@ import org.apache.spark.sql.functions._
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
- * sparky-core on the classpath without a profile: Spark loads SparkyExtensions through
- * ServiceLoader, and they must do nothing. Runs in a JVM of its own (build.sbt).
+ * sparky-core on the classpath with a plain SparkSession.builder(): Sparky must NOT register any
+ * extension or touch the session in any way. Runs in a JVM of its own (build.sbt).
  */
 class InertExtensionsSpec extends AnyFunSuite {
 
   private lazy val spark: SparkSession = SparkSession.builder()
     .master("local[2]").appName("plain-spark").config("spark.ui.enabled", "false").getOrCreate()
 
-  test("the extensions are loaded but no profile is active") {
-    assert(SparkyExtensions.isInstalled(spark))
+  test("plain SparkSession.builder() has no Sparky extensions or profile") {
+    assert(!SparkyExtensions.isInstalled(spark))
     assert(SparkySession.profileOf(spark).isEmpty)
     assert(!spark.sparkContext.isInstanceOf[InlineSparkContext])
+    assert(!org.apache.spark.sql.internal.SparkyFastSessionStateInstaller.isInstalled(spark))
   }
 
   test("plans keep their shuffles and results are Spark's") {

@@ -1,72 +1,160 @@
 # py-delta-streaming
 
-**Structured Streaming + `foreachBatch` + Delta Lake + in-memory Kafka** example in Python (PySpark + `pytest`), tested across plain Spark (`stock`) and all three Sparky profiles (`singleNodeConfig`, `planRewrites`, `patchedEngine`).
+`py-delta-streaming` is a Python (PySpark + `pytest`) payment and fraud ledger pipeline. It reads JSON payment events from Kafka (`payments-in`) or a JSON directory stream with `trigger(availableNow=True)`, validates and normalizes currencies to USD cents inside `foreachBatch(PaymentBatchProcessor.process_batch)`, computes risk scores with both a Python `@F.udf` and a Pandas `@F.pandas_udf` plus an optional broadcast watchlist, updates `account_balances` and the `payments` ledger state machine with Delta Lake `MERGE`, and writes high-risk alerts to Kafka (`fraud-alerts`).
 
-## Workload
+The same suite also tests a Delta-to-Delta stream (`readStream.format("delta")` → `ledger_audit`), `DeltaTable.update()` for monthly fees, `DeltaTable.delete()` for zero-balance pruning and multi-table GDPR erasure, and Delta `.history()` / `versionAsOf` time travel. All 46 `pytest` tests run without Docker on Sparky's in-memory Kafka stub across every profile, including `stock`.
 
-A real-time payment & fraud ledger pipeline reading JSON events from Kafka (or a JSON file stream / Delta stream) via `spark.readStream ... trigger(availableNow=True)` and executing multi-table Delta Lake ACID operations inside a Python `foreachBatch` callback (`PaymentBatchProcessor`):
+## Pipeline
 
+```text
+py-delta-streaming  ·  PySpark foreachBatch  ·  Delta Lake + Kafka + UDFs
+
+  Kafka "payments-in" (or JSON dir stream)
+        │  readStream ... trigger(availableNow=True)
+        v
+  .foreachBatch(PaymentBatchProcessor.process_batch)
+        │
+        v
+  from_json(PAYMENT_EVENT_SCHEMA) + FX to usd_cents + validate
+        │
+   ┌────┴──────────────────────────────┐
+   v invalid rows                      v valid rows
+  [side output]               Window(payment_id) dedup           [shuffle]
+  [APPEND] dead_letter        + @F.udf compute_risk_score
+                              + @F.pandas_udf velocity_ratio
+                              + optional @F.udf on_watchlist (broadcast)
+                                       │
+                                       v
+                              left join Delta "customers"        [shuffle]
+                              left join Delta "payments"         [shuffle]
+                              compute signed delta_cents
+                                       │
+              ┌────────────────────────┼───────────────────────┐
+              v                        v                       v
+  groupBy(account_id).agg()    [MERGE INTO] payments    filter(risk >= threshold)
+  [shuffle]                    [shuffle]                to_json(struct(...))
+        │                      (AUTHORIZED->CAPTURED           │
+        v                       ->REFUNDED/VOIDED;             v
+  [MERGE INTO] [shuffle]        stale event_ts ignored) Kafka "fraud-alerts"
+  account_balances                                      [side output]
+  (balance, overdrawn, vip)
+
+  Additional batch & Delta-to-Delta pipelines in src/ledger/pipeline.py:
+  - readStream.format("delta")("payments") -> foreachBatch -> [APPEND] ledger_audit
+  - apply_monthly_fee()  -> [UPDATE] account_balances
+  - prune_zero_balance() -> [DELETE] account_balances
+  - freeze_high_risk()   -> distinct() [shuffle] -> [MERGE INTO] customers [shuffle]
+  - erase_account_gdpr() -> [DELETE] payments, account_balances, customers
+
+legend: [shuffle] stage boundary · [MERGE INTO]/[UPDATE]/[DELETE]/[APPEND] Delta writes
+        [side output] alert or dead-letter sink
 ```
-Kafka "payments-in" (or JSON file stream)
-  └─► foreachBatch(PaymentBatchProcessor.process_batch)
-        1. Parse JSON, validate amount/currency/status, normalize FX to USD cents
-             └─► bad rows ──► Delta append: dead_letter
-        2. Deduplicate within micro-batch (Window)
-           + Python @F.udf risk score + Pandas @F.pandas_udf velocity ratio
-           + optional broadcast watchlist + optional customer dimension Delta join
-        3. DeltaTable.merge() ──► account_balances (incremental balance, tx_count, overdrawn, vip_eligible)
-        4. DeltaTable.merge() ──► payments ledger (state machine: AUTHORIZED → CAPTURED → REFUNDED / VOIDED,
-                                                    ignoring stale event_ts)
-        5. High-risk events ────► Kafka write: "fraud-alerts"
 
-Additional Delta operations:
-  • Delta-to-Delta streaming (`readStream.format("delta")`) via `foreachBatch` → `ledger_audit`
-  • `DeltaTable.update()` (monthly fees, fraud account freeze)
-  • `DeltaTable.delete()` (zero-balance pruning, multi-table GDPR erasure)
-```
+## What the tests cover
 
-What the **46 `pytest` tests** across 5 modules exercise:
+46 sequential `pytest` integration tests across 5 modules under `examples/py-delta-streaming/tests/`. Every test runs inside `sparky.isolated(spark)` with its own `sparky_kafka` in-memory broker.
 
 | Module | Tests | What it covers |
 |---|---:|---|
-| `tests/test_payment_ingestion.py` | 10 | Kafka ingestion, empty-topic no-op, in-batch dedup, dead-letter routing (corrupt JSON, negative/zero amounts, missing account, bad currency/status), FX normalization, 4-partition topic, 3-batch checkpoint resume |
-| `tests/test_state_transitions_merge.py` | 10 | `AUTHORIZED → CAPTURED → REFUNDED / VOIDED` transitions, stale timestamp rejection, partial refund deltas, mixed insert+update micro-batches, idempotent replay, same-timestamp tie-breaking, Delta `.history()` and `versionAsOf` time travel |
-| `tests/test_account_balances.py` | 10 | Initial balance creation, multi-batch top-ups, multi-customer batch aggregation, overdrawn flagging, VIP threshold transitions, `DeltaTable.delete()` pruning, `DeltaTable.update()` monthly fees, customer dimension join, ledger reconciliation |
-| `tests/test_fraud_udf_and_alerts.py` | 8 | Python `@F.udf` risk scoring, `@F.pandas_udf` velocity ratio, Kafka alert emission (`sparky_kafka.read_records`), threshold tuning, Spark broadcast watchlist inside `foreachBatch`, fraud freeze `MERGE`, multi-batch alert accumulation |
-| `tests/test_streaming_patterns_and_isolation.py` | 8 | JSON file stream → `foreachBatch` Delta `MERGE`, Delta-to-Delta streaming, multi-table GDPR `DELETE`, `sparky.with_conf`, `sparky.isolated` temp-view cleanup, dual isolated Kafka brokers, `sparky.assert_single_stage` |
+| `test_payment_ingestion.py` | 10 | Kafka ingestion, empty-topic no-op, in-batch dedup, dead-letter routing (corrupt JSON, negative/zero amounts, missing account, unsupported currency, invalid status), EUR/GBP/PLN FX normalization, 4-partition topic, 3-batch checkpoint resume, mixed valid + invalid batch |
+| `test_state_transitions_merge.py` | 10 | `AUTHORIZED → CAPTURED → REFUNDED / VOIDED` state machine, stale `event_ts` rejected, partial refund deltas, mixed insert + update batch, idempotent replay, same-timestamp tie-breaking by status rank, Delta `.history()` and `versionAsOf` time travel |
+| `test_account_balances.py` | 10 | Initial balance creation, multi-batch top-ups crossing VIP threshold, multi-customer aggregation, overdrawn flagging, VIP clearing on refund, `DeltaTable.delete()` zero-balance pruning, `DeltaTable.update()` monthly fees, customer dimension left join, SQL balance reconciliation |
+| `test_fraud_udf_and_alerts.py` | 8 | Python `@F.udf` risk scoring, `@F.pandas_udf` velocity ratio, Kafka alert emission (`sparky_kafka.read_records`), custom risk threshold, broadcast watchlist inside `foreachBatch`, `freeze_high_risk_accounts` Delta `MERGE`, multi-batch alert accumulation |
+| `test_streaming_patterns_and_isolation.py` | 8 | JSON directory file stream → `foreachBatch` Delta `MERGE`, Delta-to-Delta streaming → `ledger_audit`, multi-table GDPR `DELETE`, `sparky.with_conf`, `sparky.isolated` temp-view cleanup, two isolated `InMemoryKafka` brokers, `sparky.assert_single_stage` |
 
-Zero Docker containers are required: `sparky_kafka` gives every test its own isolated in-memory Kafka broker inside the Spark driver JVM.
+## Adopting Sparky
 
-## Running the tests
+### 1. The session (required)
 
-From the repository root (after building Sparky JARs with `sbt packageBin`, running `python3 sparky-python/scripts/sync_jars.py`, and installing `sparky-python` into `.venv`):
+Swap `SparkSession.builder` for `SparkySession.builder` in `conftest.py` using `sparky.env_configured(...)` so `--sparky-profile` or `SPARKY_PROFILE` switches profiles from the command line, and wrap each test in `sparky.isolated(spark)`.
 
-```bash
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -v examples/py-delta-streaming
+*File: `examples/py-delta-streaming/tests/conftest.py`*
 
-# Switch profile via CLI flag or SPARKY_PROFILE env var:
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=stock examples/py-delta-streaming
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=singleNodeConfig examples/py-delta-streaming
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=planRewrites examples/py-delta-streaming
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=patchedEngine examples/py-delta-streaming
+Before:
+
+```python
+from delta import configure_spark_with_delta_pip
+from pyspark.sql import SparkSession
+
+builder = (
+    SparkSession.builder
+    .appName("py-delta-streaming")
+    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+    .config("spark.sql.session.timeZone", "UTC")
+)
+session = configure_spark_with_delta_pip(builder).getOrCreate()
 ```
 
-## Benchmark results (2026-12-14)
+After:
 
-Measured sequentially on the same machine (JDK 21, Python 3.14, PySpark 4.2.0, `delta-spark==4.4.1`, `spark-sql-kafka-0-10_2.13:4.2.0`, warm Ivy cache). Pytest time includes JVM + Py4J gateway boot (~8.5 s) and all **46 tests** (note: even `stock` uses Sparky's in-memory Kafka broker here — running Kafka in Docker would make `stock` slower still):
+```python
+import sparky_pyspark as sparky
+from sparky_pyspark import SparkySession
 
-| Profile | Result | Initial spike | + `LocalRelation` | + Worker Reuse & UDS | Speedup vs. `stock` |
-|---|---|---:|---:|---:|---:|
-| `stock` | 46 passed | 646.74 s (10 m 47 s) | 646.74 s | 646.74 s | 1.00× |
-| `singleNodeConfig` | 46 passed | 162.06 s (2 m 42 s) | 162.06 s | **145.88 s (2 m 26 s)** | **4.43×** |
-| `planRewrites` | 46 passed | 164.22 s (2 m 44 s) | 113.22 s (1 m 53 s) | **80.06 s (1 m 20 s)** | **8.08×** |
-| **`patchedEngine`** (`DELTA_LAKE`) | **46 passed** | 128.10 s (2 m 08 s) | 82.54 s (1 m 23 s) | **45.00 s** | **14.37×** |
+session = (
+    SparkySession.builder
+    .appName("py-delta-streaming")
+    .profile(sparky.env_configured(default="patchedEngine"), components=["delta"])
+    .with_delta_pip()
+    .with_kafka()
+    .config("spark.sql.session.timeZone", "UTC")
+    .getOrCreate()
+)
+```
 
-### Profiling notes
+### 2. The Kafka address (optional, removes Docker)
 
-Excluding the ~8.5 s JVM + Ivy boot, all 46 streaming + Delta Lake + Kafka + Python UDF tests finish in **~36.5 s (~790 ms/test)**:
+Request `sparky-pyspark`'s built-in `sparky_kafka` pytest fixture instead of pointing tests at a Docker Kafka container.
 
-- **`singleNodeConfig` (`10 m 47 s → 2 m 26 s`, 4.43×):** Structured Streaming disables AQE, so stock Spark runs 200-partition shuffles + Delta's 50-partition snapshot reconstruction on every micro-batch; enabling Unix Domain Sockets on POSIX also removes Linux's 40 ms TCP Delayed ACK stall on Python workers.
-- **`createDataFrame` → JVM `LocalRelation` (`2 m 08 s → 1 m 23 s`):** initializing empty Delta tables (`spark.createDataFrame([], schema)`), seeding dimensions, and test fixtures bypass `PythonRDD` completely.
-- **Shared Python worker pool across streaming queries + drain-on-limit (`1 m 23 s → 45.00 s`, 14.37× vs. `stock`):** every Structured Streaming query clones `SparkSession` with a fresh `SPARK_JOB_ARTIFACT_UUID`, causing Spark's `SparkEnv.pythonWorkers` map to miss and spawn + leak a brand new `pyspark.daemon` + worker (~800 ms) on every single streaming query. Normalizing `jobArtifactUUID` to `"default"` when no session artifacts exist (`DrainPythonRule`) + draining `EvalPythonExec` on `isEmpty()`/`limit()` keeps one warm worker pool across all 46 tests, cutting the `patchedEngine` run nearly in half again (**82.54 s → 45.00 s**).
-- **`patchedEngine` runs every job inline** (`multi_stage_jobs=0`) with Delta driver-side state and `InMemoryMergeCommand` (0 fallbacks).
+*File: `examples/py-delta-streaming/tests/test_payment_ingestion.py`*
+
+Before:
+
+```python
+bootstrap_servers = kafka_container.get_bootstrap_server()
+```
+
+After:
+
+```python
+def test_ingests_valid_payments(spark, sparky_kafka, tmp_path):
+    bootstrap_servers = sparky_kafka.bootstrap_servers
+```
+
+Switch profiles on the command line without editing any file via `--sparky-profile=<stock|singleNodeConfig|planRewrites|patchedEngine>`.
+
+## Benchmark
+
+2026-12-14, 16-core Linux, JDK 21, Python 3.14, PySpark 4.2.0, `delta-spark==4.4.1`, `spark-sql-kafka-0-10_2.13:4.2.0`, warm Ivy cache. Single sequential `pytest` run per profile (no `pytest-xdist`). Total time includes ~8.5 s of JVM + Py4J + Ivy boot. Every profile — including `stock` (`local[1]`) — uses Sparky's in-memory Kafka stub, so the difference is engine and PySpark optimization only.
+
+| Profile | Result | Pytest time | Speedup vs `stock` |
+|---|---|---:|---:|
+| `stock` (plain Spark + Delta) | 46 passed | 646.74 s (10 min 47 s) | 1.00× |
+| `singleNodeConfig` | 46 passed | 145.88 s (2 min 26 s) | 4.43× |
+| `planRewrites` | 46 passed | 80.06 s (1 min 20 s) | 8.08× |
+| `patchedEngine` (`DELTA_LAKE`) | 46 passed | 45.00 s | 14.37× |
+
+Structured Streaming disables AQE on stock Spark, so every micro-batch runs 200-partition shuffles and Delta's 50-partition snapshot reconstruction; Sparky also removes PySpark's per-stream worker spawning (`DrainPythonRule`), TCP Delayed ACK stalls (Unix Domain Sockets), and `PythonRDD` round-trips (`LocalRelation`).
+
+## Reproduce
+
+No Docker required. From the repository root:
+
+```bash
+sbt packageBin
+python3 sparky-python/scripts/sync_jars.py
+pip install -e ./sparky-python
+
+pytest -v examples/py-delta-streaming/tests
+
+# Compare profiles without changing code:
+pytest -q --sparky-profile=stock examples/py-delta-streaming/tests
+pytest -q --sparky-profile=singleNodeConfig examples/py-delta-streaming/tests
+pytest -q --sparky-profile=planRewrites examples/py-delta-streaming/tests
+pytest -q --sparky-profile=patchedEngine examples/py-delta-streaming/tests
+```
+
+## Source
+
+Browse the complete project on GitHub: [examples/py-delta-streaming](https://github.com/BitsOfBigData/Sparky/tree/main/examples/py-delta-streaming).

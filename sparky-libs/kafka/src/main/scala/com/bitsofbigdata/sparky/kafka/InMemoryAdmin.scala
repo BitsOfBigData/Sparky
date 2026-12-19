@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky.kafka
 
 import java.lang.reflect.{InvocationHandler, InvocationTargetException, Method, Proxy}
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.kafka.clients.admin._
 import org.apache.kafka.clients.consumer.OffsetAndMetadata
@@ -100,7 +100,7 @@ private[kafka] object InMemoryAdmin {
 
     private def description(t: Topic): TopicDescription =
       new TopicDescription(t.name, false,
-        t.partitions.indices.map(p => new TopicPartitionInfo(p, broker.node, java.util.List.of(broker.node), java.util.List.of(broker.node))).asJava,
+        t.partitions.indices.map(p => new TopicPartitionInfo(p, broker.node, java.util.Collections.singletonList(broker.node), java.util.Collections.singletonList(broker.node))).asJava,
         java.util.Collections.emptySet(), t.id)
 
     private def describeTopics(topics: TopicCollection): DescribeTopicsResult = topics match {
@@ -159,7 +159,9 @@ private[kafka] object InMemoryAdmin {
           }
           val before = if (r.beforeOffset < 0) highWater else r.beforeOffset
           if (before > log.logStart) {
-            log.entries.filterInPlace(_.offset >= before)
+            val kept = log.entries.filter(_.offset >= before)
+            log.entries.clear()
+            log.entries ++= kept
             log.logStart = before
           }
           new DeletedRecords(log.logStart)

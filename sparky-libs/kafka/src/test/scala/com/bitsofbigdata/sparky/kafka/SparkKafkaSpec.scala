@@ -5,9 +5,9 @@ import java.nio.file.Files
 import scala.concurrent.{Await, Future}
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration._
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
-import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions}
+import com.bitsofbigdata.sparky.{KafkaBroker, SparkyComponents, SparkyExtensions, SparkyProfiles, SparkySession}
 import org.apache.kafka.clients.admin.RecordsToDelete
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
@@ -18,10 +18,12 @@ import org.apache.spark.sql.streaming.Trigger
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.funsuite.AnyFunSuite
 
-/** Spark's `format("kafka")` on in-memory brokers (InMemoryKafkaRule), with a plain SparkSession. */
+/** Spark's `format("kafka")` on in-memory brokers (`InMemoryKafkaRule`) with `SparkyProfiles.stock()`. */
 class SparkKafkaSpec extends AnyFunSuite with BeforeAndAfterAll {
 
-  private lazy val spark: SparkSession = SparkSession.builder().master("local[4]").appName("spark-kafka")
+  private lazy val spark: SparkSession = SparkySession.builder()
+    .profile(SparkyProfiles.stock(SparkyComponents.NONE))
+    .master("local[4]").appName("spark-kafka")
     .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "2").getOrCreate()
 
   override protected def afterAll(): Unit = spark.stop()

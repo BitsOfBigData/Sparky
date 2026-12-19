@@ -1,6 +1,6 @@
 package com.bitsofbigdata.sparky.testkit
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.testkit.SparkyTestkit._
 import org.apache.spark.sql.Row

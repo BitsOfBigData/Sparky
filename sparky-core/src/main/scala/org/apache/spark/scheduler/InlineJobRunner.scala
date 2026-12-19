@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import org.apache.spark.{Dependency, ShuffleDependency, SparkContext, SparkEnv, SparkException, SparkThrowable, SparkThrowableHelper, TaskContext, TaskContextImpl}
@@ -166,7 +166,10 @@ object InlineJobRunner {
   /** The exception the DAGScheduler would have thrown for this task failure (see `abortStage`). */
   private def jobFailure(e: Throwable, stageId: Int): Throwable = e match {
     case st: Exception with SparkThrowable
-        if st.getCondition != null && !SparkThrowableHelper.isInternalError(st.getCondition) => st
+        if {
+          val cond = org.apache.spark.sql.sparky.SparkSessionCompat.errorCondition(st)
+          cond != null && !SparkThrowableHelper.isInternalError(cond)
+        } => st
     case _ =>
       new SparkException(
         s"Job aborted due to stage failure: Task failed in stage $stageId.0 (inline), most recent failure: $e", e)
@@ -214,25 +217,4 @@ private[scheduler] object InlineStageIds {
   }
   def next(dag: DAGScheduler): Int =
     field.get(dag).asInstanceOf[java.util.concurrent.atomic.AtomicInteger].getAndIncrement()
-}
-
-/**
- * Base of `InlineSparkContext`, in Spark's package to reach `SparkContext.clean`: while jobs run
- * inline, closures are never serialized, so `clean` skips its serializability check. The check
- * serializes every RDD closure when the RDD is built (with the plan it references); inline tasks
- * leave per-task state in driver-side operators (e.g. `SortExec.rowSorter`, which executor tasks
- * only set on deserialized copies), so the check would fail on plans that already ran.
- */
-abstract class InlineSparkContextBase(config: org.apache.spark.SparkConf) extends SparkContext(config) {
-
-  /** Whether jobs started from the current thread run inline. */
-  protected def inlineEnabled: Boolean
-
-  override private[spark] def clean[F <: AnyRef](f: F, checkSerializable: Boolean = true): F =
-    super.clean(f, checkSerializable && !inlineEnabled)
-
-  override private[spark] def cancelJobsWithTagWithFuture(tag: String, reason: String): scala.concurrent.Future[Seq[ActiveJob]] = {
-    InlineJobRunner.cancelJobsWithTagWithFuture(tag, reason)
-    super.cancelJobsWithTagWithFuture(tag, reason)
-  }
 }

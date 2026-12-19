@@ -17,10 +17,10 @@ import org.apache.spark.sql.catalyst.plans.logical.{
   ReplaceData
 }
 import org.apache.spark.sql.catalyst.rules.Rule
-import org.apache.spark.sql.classic.{SparkSession => ClassicSession}
 import org.apache.spark.sql.connector.write.RowLevelOperationTable
 import org.apache.spark.sql.execution.command.LeafRunnableCommand
 import org.apache.spark.sql.execution.datasources.v2.DataSourceV2Relation
+import org.apache.spark.sql.sparky.SparkSessionCompat
 
 /** Shared configuration, counters, and fallback guard for in-memory Iceberg DML and writes. */
 object InMemoryIcebergDml {
@@ -54,14 +54,14 @@ object InMemoryIcebergDml {
     lastFallbackReason = None
   }
 
-  def classic(spark: SparkSession): ClassicSession = spark.asInstanceOf[ClassicSession]
+  def classic(spark: SparkSession): SparkSessionCompat.ClassicSession = SparkSessionCompat.requireClassic(spark)
 
   def unsupportedWapOrBranch(spark: SparkSession, rel: DataSourceV2Relation, st: SparkTable): Option[String] = {
     val conf = spark.sessionState.conf
     if (conf.getConfString("spark.wap.id", "").nonEmpty) Some("WAP id set")
     else if (conf.getConfString("spark.wap.branch", "").nonEmpty) Some("WAP branch set")
     else if (st.branch() != null) Some("non-main branch write")
-    else if (rel.timeTravelSpec.isDefined) Some("time travel target")
+    else if (IcebergSparkCompat.isTimeTravel(rel, st)) Some("time travel target")
     else if (DriverIcebergState.isMetadataTable(st.table())) Some("metadata table")
     else {
       val fmt = st.table().properties().getOrDefault("write.format.default", "parquet")
@@ -82,29 +82,36 @@ class InMemoryIcebergDmlRule(session: SparkSession) extends Rule[LogicalPlan] {
   override def apply(plan: LogicalPlan): LogicalPlan = {
     if (!InMemoryIcebergDml.enabled(session) || InMemoryIcebergDml.inFallback || plan.isStreaming) return plan
     plan match {
-      case r: ReplaceData if r.resolved && !r.schemaEvolutionEnabled =>
+      case r: ReplaceData if r.resolved && !IcebergSparkCompat.hasSchemaEvolution(r) =>
         (r.table, r.originalTable) match {
-          case (DataSourceV2Relation(rlo: RowLevelOperationTable, _, _, _, _, _),
-                orig @ DataSourceV2Relation(st: SparkTable, _, _, _, _, _))
-              if rlo.table.eq(st) && SparkyIcebergBridge.isCopyOnWrite(rlo.operation) =>
-            InMemoryIcebergReplaceDataCommand(r, orig, st, rlo)
+          case (rloRel: DataSourceV2Relation, orig: DataSourceV2Relation)
+              if rloRel.table.isInstanceOf[RowLevelOperationTable] && orig.table.isInstanceOf[SparkTable] =>
+            val rlo = rloRel.table.asInstanceOf[RowLevelOperationTable]
+            val st = orig.table.asInstanceOf[SparkTable]
+            if (rlo.table.eq(st) && SparkyIcebergBridge.isCopyOnWrite(rlo.operation))
+              InMemoryIcebergReplaceDataCommand(r, orig, st, rlo)
+            else r
           case _ => r
         }
 
       case a: AppendData if a.resolved && a.outputResolved && !a.writeOptions.contains("branch") =>
         a.table match {
-          case target @ DataSourceV2Relation(st: SparkTable, _, _, _, _, _)
-              if !a.withSchemaEvolution && InMemoryIcebergDml.unsupportedWapOrBranch(session, target, st).isEmpty =>
-            InMemoryIcebergWriteCommand(a, target, st, a.query, overwriteAll = false)
+          case target: DataSourceV2Relation if target.table.isInstanceOf[SparkTable] =>
+            val st = target.table.asInstanceOf[SparkTable]
+            if (!IcebergSparkCompat.hasSchemaEvolution(a) && InMemoryIcebergDml.unsupportedWapOrBranch(session, target, st).isEmpty)
+              InMemoryIcebergWriteCommand(a, target, st, a.query, overwriteAll = false)
+            else a
           case _ => a
         }
 
       case o: OverwriteByExpression
           if o.resolved && o.outputResolved && o.deleteExpr == Literal.TrueLiteral && !o.writeOptions.contains("branch") =>
         o.table match {
-          case target @ DataSourceV2Relation(st: SparkTable, _, _, _, _, _)
-              if !o.withSchemaEvolution && InMemoryIcebergDml.unsupportedWapOrBranch(session, target, st).isEmpty =>
-            InMemoryIcebergWriteCommand(o, target, st, o.query, overwriteAll = true)
+          case target: DataSourceV2Relation if target.table.isInstanceOf[SparkTable] =>
+            val st = target.table.asInstanceOf[SparkTable]
+            if (!IcebergSparkCompat.hasSchemaEvolution(o) && InMemoryIcebergDml.unsupportedWapOrBranch(session, target, st).isEmpty)
+              InMemoryIcebergWriteCommand(o, target, st, o.query, overwriteAll = true)
+            else o
           case _ => o
         }
 
@@ -138,7 +145,7 @@ case class InMemoryIcebergReplaceDataCommand(
       return fallback(spark, reason.get)
     }
 
-    val snapOpt = DriverIcebergState.resolveSnapshot(sparkTable, isTimeTravel = originalTable.timeTravelSpec.isDefined, refresh = true)
+    val snapOpt = DriverIcebergState.resolveSnapshot(sparkTable, isTimeTravel = IcebergSparkCompat.isTimeTravel(originalTable, sparkTable), refresh = true)
     val schema = table.schema()
     val targetDataOpt = DriverIcebergState.readSnapshot(table, snapOpt, schema, maxBytes)
     if (targetDataOpt.isEmpty) {
@@ -172,12 +179,8 @@ case class InMemoryIcebergReplaceDataCommand(
       else rewrittenQuery
     val rawRows: IndexedSeq[InternalRow] = InMemoryPlanEvaluator.eval(spark, queryWithDriverScans)
 
-    // Project query output to exact Iceberg table columns using Spark's ReplaceDataProjections.
-    val rowProj = originalPlan.projections.rowProjection
-    val projectedRows: IndexedSeq[InternalRow] = rawRows.iterator.map { r =>
-      rowProj.project(r)
-      rowProj.copy()
-    }.toIndexedSeq
+    // Project query output to exact Iceberg table columns.
+    val projectedRows: IndexedSeq[InternalRow] = IcebergRowProjectionCompat.projectReplaceDataRows(originalPlan, rawRows)
 
     val existingFiles = targetData.dataFiles
     if (isInsertOnly) {
@@ -206,9 +209,6 @@ case class InMemoryIcebergReplaceDataCommand(
 
   private def checkEligibility(spark: SparkSession, table: Table, maxBytes: Long): Option[String] = {
     InMemoryIcebergDml.unsupportedWapOrBranch(spark, originalTable, sparkTable).orElse {
-      if (originalPlan.projections.metadataProjection.isDefined) None // metadata cols only for Iceberg row-lineage if needed
-      else None
-    }.orElse {
       // Iceberg v3 row lineage requires tracking _row_id / _last_updated_sequence_number across rewrites.
       val fmtVer = table.properties().getOrDefault("format-version", "2")
       if (fmtVer == "3") Some("Iceberg v3 row lineage")
@@ -219,7 +219,7 @@ case class InMemoryIcebergReplaceDataCommand(
   private def referencesRlo(plan: LogicalPlan): Boolean = {
     var found = false
     plan.foreach {
-      case DataSourceV2Relation(rlo: RowLevelOperationTable, _, _, _, _, _) if rlo.table.eq(sparkTable) =>
+      case rel: DataSourceV2Relation if rel.table.isInstanceOf[RowLevelOperationTable] && rel.table.asInstanceOf[RowLevelOperationTable].table.eq(sparkTable) =>
         found = true
       case _ =>
     }
@@ -232,7 +232,7 @@ case class InMemoryIcebergReplaceDataCommand(
       caseSensitive: Boolean,
       onFail: () => Unit): LogicalPlan = {
     val transformed = plan.transformDown {
-      case rel @ DataSourceV2Relation(rlo: RowLevelOperationTable, _, _, _, _, _) if rlo.table.eq(sparkTable) =>
+      case rel: DataSourceV2Relation if rel.table.isInstanceOf[RowLevelOperationTable] && rel.table.asInstanceOf[RowLevelOperationTable].table.eq(sparkTable) =>
         DriverIcebergState.projectToOutput(targetData, rel.output, caseSensitive, allowRowMeta = true) match {
           case Some(rows) => LocalRelation(rel.output, rows)
           case None =>

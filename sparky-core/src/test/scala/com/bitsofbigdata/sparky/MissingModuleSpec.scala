@@ -8,9 +8,11 @@ class MissingModuleSpec extends AnyFunSuite {
   test("SparkyExtensions.InMemoryKafka without the sparky-kafka module says which dependency to add") {
     val e = intercept[IllegalStateException](SparkyExtensions.InMemoryKafka)
     assert(e.getMessage.contains("SparkyExtensions.InMemoryKafka needs the module sparky-kafka"), e.getMessage)
-    assert(e.getMessage.contains("\"com.bitsofbigdata\" %% \"sparky-kafka-spark_4.2\""))
-    assert(e.getMessage.contains("testImplementation(\"com.bitsofbigdata:sparky-kafka-spark_4.2_2.13:"))
-    assert(e.getMessage.contains("<artifactId>sparky-kafka-spark_4.2_2.13</artifactId>"))
+    val line = SparkyLibraries.sparkLine
+    val scalaBin = SparkyLibraries.scalaBinaryVersion
+    assert(e.getMessage.contains(s""""com.bitsofbigdata" %% "sparky-kafka-spark_$line""""))
+    assert(e.getMessage.contains(s"""testImplementation("com.bitsofbigdata:sparky-kafka-spark_${line}_$scalaBin:"""))
+    assert(e.getMessage.contains(s"<artifactId>sparky-kafka-spark_${line}_$scalaBin</artifactId>"))
     assert(e.getMessage.contains("sparky-all"))
   }
 }

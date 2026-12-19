@@ -3,7 +3,7 @@ package org.apache.spark.sql {
   /** Package-private bridge for [[com.bitsofbigdata.sparky.FastRuleExecSpec]]. */
   object FastRuleExecSessionBridge {
     def cloneSession(session: SparkSession): SparkSession =
-      session.asInstanceOf[org.apache.spark.sql.classic.SparkSession].cloneSession()
+      org.apache.spark.sql.sparky.SparkSessionCompat.cloneSession(session)
   }
 }
 
@@ -44,13 +44,15 @@ package com.bitsofbigdata.sparky {
     private def metricRuns(): Long =
       RuleExecutor.getCurrentMetrics().numRuns
 
-    test("fast-rule-exec is wired into patchedEngine only and can be opted out") {
+    test("fast-rule-exec is wired into planRewrites and patchedEngine and can be opted out") {
+      assert(!SparkyProfiles.stock().groupNames.contains("fast-rule-exec"))
       assert(!SparkyProfiles.singleNodeConfig().groupNames.contains("fast-rule-exec"))
-      assert(!SparkyProfiles.planRewrites().groupNames.contains("fast-rule-exec"))
+      assert(SparkyProfiles.planRewrites().groupNames.contains("fast-rule-exec"))
+      assert(SparkyProfiles.planRewrites().settings(SparkyConf.FastRuleExecEnabled) == "true")
       assert(SparkyProfiles.patchedEngine().groupNames.contains("fast-rule-exec"))
       assert(SparkyProfiles.patchedEngine().settings(SparkyConf.FastRuleExecEnabled) == "true")
 
-      val without = SparkyProfiles.patchedEngine().without("fast-rule-exec")
+      val without = SparkyProfiles.planRewrites().without("fast-rule-exec")
       assert(!without.groupNames.contains("fast-rule-exec"))
       assert(!without.settings.contains(SparkyConf.FastRuleExecEnabled))
     }
@@ -70,7 +72,7 @@ package com.bitsofbigdata.sparky {
 
       val conf = new SQLConf
       conf.setConf(SQLConf.PLAN_CHANGE_VALIDATION, false)
-      conf.setConf(SQLConf.LIGHTWEIGHT_PLAN_CHANGE_VALIDATION, false)
+      org.apache.spark.sql.sparky.SparkSessionCompat.setLightweightPlanChangeValidation(conf, false)
 
       // 1. FixedPoint convergence: 0 -> 1 -> 2 -> 3 -> 3 (converges in 4 iterations < max 10)
       object ConvergingExec extends RuleExecutor[LogicalPlan] {
@@ -117,13 +119,22 @@ package com.bitsofbigdata.sparky {
       // 5. Fallback (returns null) when full or lightweight plan validation is enabled
       val fullValConf = new SQLConf
       fullValConf.setConf(SQLConf.PLAN_CHANGE_VALIDATION, true)
-      fullValConf.setConf(SQLConf.LIGHTWEIGHT_PLAN_CHANGE_VALIDATION, false)
+      org.apache.spark.sql.sparky.SparkSessionCompat.setLightweightPlanChangeValidation(fullValConf, false)
       assert(FastRuleExecTestBridge.executeFast(ConvergingExec.publicBatches, "TestExec", startPlan(0), fullValConf) == null)
 
-      val lightValConf = new SQLConf
-      lightValConf.setConf(SQLConf.PLAN_CHANGE_VALIDATION, false)
-      lightValConf.setConf(SQLConf.LIGHTWEIGHT_PLAN_CHANGE_VALIDATION, true)
-      assert(FastRuleExecTestBridge.executeFast(ConvergingExec.publicBatches, "TestExec", startPlan(0), lightValConf) == null)
+      if (org.apache.spark.sql.sparky.SparkSessionCompat.hasLightweightPlanChangeValidation) {
+        val lightValConf = new SQLConf
+        lightValConf.setConf(SQLConf.PLAN_CHANGE_VALIDATION, false)
+        org.apache.spark.sql.sparky.SparkSessionCompat.setLightweightPlanChangeValidation(lightValConf, true)
+        assert(FastRuleExecTestBridge.executeFast(ConvergingExec.publicBatches, "TestExec", startPlan(0), lightValConf) == null)
+      }
+
+      // 6. Fallback (returns null) when planChangeLog.level is raised above TRACE
+      val logConf = new SQLConf
+      logConf.setConf(SQLConf.PLAN_CHANGE_VALIDATION, false)
+      org.apache.spark.sql.sparky.SparkSessionCompat.setLightweightPlanChangeValidation(logConf, false)
+      logConf.setConfString("spark.sql.planChangeLog.level", "WARN")
+      assert(FastRuleExecTestBridge.executeFast(ConvergingExec.publicBatches, "TestExec", startPlan(0), logConf) == null)
     }
 
     test("stays inert when disabled via .without(\"fast-rule-exec\")") {

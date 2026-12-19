@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky.testkit
 
 import java.nio.file.Path
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 /**

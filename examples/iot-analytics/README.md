@@ -1,58 +1,130 @@
 # iot-analytics
 
-Spark Structured Streaming job: meter readings from Kafka → statistics per meter, kept in Spark's
-state store → Kafka. Its tests run Spark's own `format("kafka")` source and sink on Sparky's
-in-memory Kafka: no Docker, every test on its own broker, suites in parallel.
+`iot-analytics` is a stateful Spark Structured Streaming job that reads meter readings from Kafka (`readings`), maintains running per-meter statistics in Spark's state store via `flatMapGroupsWithState` (count, minimum and maximum with their timestamps, first and last reading), and emits updated statistics in `update` mode to Kafka (`meter-stats`).
 
-## Flow
+It demonstrates Spark's own `format("kafka")` source and sink running on Sparky's in-memory Kafka stub with Spark's stateful streaming engine and checkpoint recovery intact. Because every test gets its own isolated Kafka stub and checkpoint, all three suites run in parallel with no Docker container.
 
+## Pipeline
+
+```text
+iot-analytics  ·  Stateful Structured Streaming (update mode)  ·  Kafka
+
+  Kafka "readings"
+        │
+        v
+  spark.readStream.format("kafka")
+        .option("subscribe", readingsTopic)
+        .option("startingOffsets", "earliest")
+        │
+        v
+  .select(from_json(col("value").cast("string"), ReadingSchema).as("r"))
+  .select("r.*")
+  .where(meterNumber, readingTimestamp, value are not null) -- drops bad rows
+  .as[Reading]
+        │
+        v
+  .groupByKey(_.meterNumber)                                [shuffle]
+        │                                                   (partitions=2 in tests)
+        v
+  .flatMapGroupsWithState(OutputMode.Update, NoTimeout)(MeterStats.update)
+        │                                                   state per meter:
+        │                                                     readings count,
+        │                                                     min/minAt, max/maxAt,
+        │                                                     first/lastReadingAt
+        v
+  .select(col("meterNumber").as("key"), to_json(struct("*")).as("value"))
+        │
+        v
+  .writeStream.format("kafka")                              Kafka "meter-stats"
+        .outputMode(OutputMode.Update())
+        .option("checkpointLocation", checkpointPath)       -- restart resumes state
+        .trigger(Trigger.AvailableNow() in tests)
+
+legend: [shuffle] stage boundary · -- note
 ```
-Kafka "readings" ─ from_json ─ groupByKey(meterNumber) ─ flatMapGroupsWithState ─ to_json ─ Kafka "meter-stats"
-                                                           (state: MeterStats)      (update mode)
+
+## What the tests cover
+
+6 integration tests across 3 ScalaTest suites under `src/test/scala/com/bitsofbigdata/sparky/iotanalytics/`. Suites run concurrently inside the forked test JVM (`Test / parallelExecution := true`, `Test / testForkedParallel := true`).
+
+| Suite | Tests | What it checks |
+|---|---:|---|
+| `StatsSpec` | 3 | `min`, `max`, `count`, `firstReadingAt`/`lastReadingAt` per meter; checkpoint state survives query restart and emits only changed meters in update mode; equal-value ties pick the earlier timestamp regardless of arrival order |
+| `InputSpec` | 2 | Malformed JSON and records missing `meterNumber`, `readingTimestamp`, or `value` are dropped; a 7-reading backlog with `maxOffsetsPerTrigger=3` runs 3 micro-batches `[3, 3, 1]` with identical final stats |
+| `ConcurrencySpec` | 1 | 4 streaming queries launched concurrently (`Future.traverse`), each on its own in-memory Kafka stub, verifying complete isolation |
+
+## Adopting Sparky
+
+The production job (`src/main/scala`) did not change. Moving the suite onto Sparky takes two edits in `AnalyticsSuite.scala` (plus adding `sparky-all` as a test dependency):
+
+### 1. The session (required)
+
+Swap `SparkSession.builder()` for `SparkySession.builder()`.
+
+*File: `examples/iot-analytics/src/test/scala/com/bitsofbigdata/sparky/iotanalytics/AnalyticsSuite.scala`*
+
+Before:
+
+```scala
+SparkSession.builder()
+  .master("local[*]")
+  .appName("iot-analytics-tests")
+  .config("spark.sql.shuffle.partitions", "2")
+  .getOrCreate()
 ```
 
-- Input (`readings`): `{"meterNumber","readingTimestamp","value","unit"}`; records that are not JSON
-  or lack the meter, timestamp or value are dropped.
-- State per meter (`MeterStats`): number of readings, `min` / `max` with the reading timestamp
-  (`minAt` / `maxAt`; on equal values the earlier reading), first and last reading timestamp.
-  Kept in the checkpoint, so a restart continues where it stopped.
-- Output (`meter-stats`, key = meter number): the new stats of every meter that had readings in a
-  micro-batch (output mode update).
+After:
 
-```json
-{"meterNumber":"M-1","readings":3,"min":2.5,"minAt":"2026-11-27T10:02:00.000Z","max":7.25,
- "maxAt":"2026-11-27T10:03:00.000Z","firstReadingAt":"2026-11-27T10:01:00.000Z","lastReadingAt":"2026-11-27T10:03:00.000Z"}
+```scala
+SparkySession.builder()
+  .profile(SparkyProfiles.planRewrites())
+  .appName("iot-analytics-tests")
+  .config("spark.sql.shuffle.partitions", "2")
+  .getOrCreate()
 ```
 
-Run: `KAFKA_BOOTSTRAP_SERVERS=... IOT_ANALYTICS_CHECKPOINT=... sbt run` (topics: `READINGS_TOPIC`,
-`STATS_TOPIC`).
+`TestSpark.session` explicitly keeps `.config("spark.sql.shuffle.partitions", "2")` from the original suite. Because user `.config(...)` values win over profile defaults, `planRewrites` logs a warning and leaves the 2-partition stateful shuffle untouched; the time saved comes from `singleNodeConfig`'s settings and from replacing Docker Kafka with the in-memory stub.
 
-## Tests
+### 2. The Kafka address (optional, removes Docker)
 
-An example of the [Sparky](../../README.md) repository with its own sbt build. Run sbt in this
-directory; Sparky is compiled from the repository's sources (`ProjectRef(file("../.."), "sparkyKafka")`).
-Do not run sbt here and in the root at the same time.
+Replace the shared Testcontainers broker with a per-test in-memory broker and seed messages via `broker.send(...)` (no raw `KafkaProducer` or `KafkaConsumer` clients are created in tests).
+
+*File: `examples/iot-analytics/src/test/scala/com/bitsofbigdata/sparky/iotanalytics/AnalyticsSuite.scala`*
+
+Before:
+
+```scala
+bootstrapServers = KafkaTestCluster.bootstrapServers
+```
+
+After:
+
+```scala
+val broker = SparkyExtensions.InMemoryKafka.newBroker()
+bootstrapServers = broker.bootstrapServers
+```
+
+(`KafkaTestCluster.scala` stays in the test folder if you want to compare against Docker.)
+
+## Benchmark
+
+2026-11-28, 16-core Linux, JDK 21, 6 tests, suites in parallel, single run (compilation excluded). This compares plain Spark + Docker Kafka (`apache/kafka-native:4.1.1`) against `planRewrites` + in-memory Kafka stub — an infrastructure + settings comparison:
+
+| Setup | Kafka | Parallel (suites) | Tests |
+|---|---|---:|---:|
+| Plain Spark (`local[*]`) | Docker (`apache/kafka-native:4.1.1`) | 18 s | 6 passed |
+| Sparky (`planRewrites`, `shuffle.partitions=2`) | in-memory stub | 8–10 s | 6 passed |
+
+## Reproduce
+
+No Docker required. Do not run `sbt` here and in the repository root at the same time.
 
 ```bash
-sbt test            # or: just test
+cd examples/iot-analytics
+just test                  # or: sbt test
+just test-only '*StatsSpec'
 ```
 
-`src/test/scala` is written as a project without Sparky writes it, against Kafka in Docker
-(`KafkaTestCluster`). Adopting Sparky changed three marked lines in `AnalyticsSuite.scala` plus the
-`sparky-kafka` test dependency; the job's code did not change:
+## Source
 
-1. the session: `SparkySession.builder().profile(SparkyProfiles.planRewrites())` instead of
-   `SparkSession.builder().master("local[*]")`;
-2. the broker address: `SparkyExtensions.InMemoryKafka.newBroker().bootstrapServers` instead of the
-   container's, a broker of its own per test;
-3. the test producer: `SparkyExtensions.InMemoryKafka.createProducer(props)` instead of
-   `new KafkaProducer(props)`, from the same `Properties`.
-
-Spark's `readStream/read/write/writeStream.format("kafka")` reach the in-memory broker by
-`kafka.bootstrap.servers` (sparky-kafka puts them on it; offsets, limits and checkpoints stay
-Spark's code). The stats topic is read back with `spark.read.format("kafka")`, unchanged on both.
-Because each test has its own broker and checkpoint, the suites run at the same time
-(`Test / testForkedParallel := true`); `ConcurrencySpec` also runs four queries at once.
-
-Uncomment the "Before Sparky" lines (and comment the Sparky ones) to run on Kafka in Docker. Both
-pass the same six tests (2026-11-28: 8-10 s in memory, 18 s with the container).
+Browse the complete project on GitHub: [examples/iot-analytics](https://github.com/BitsOfBigData/Sparky/tree/main/examples/iot-analytics).

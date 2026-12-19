@@ -5,7 +5,7 @@ import java.util.{Optional, OptionalLong}
 import java.util.regex.Pattern
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.kafka.clients.consumer._
 import org.apache.kafka.common.{IsolationLevel, Metric, MetricName, PartitionInfo, TopicPartition, Uuid}
@@ -119,8 +119,8 @@ private[kafka] final class InMemoryConsumer[K, V](
         case _ => ()
       }
       val ps = partitions.asScala.toSet
-      positions.filterInPlace((tp, _) => ps.contains(tp))
-      pausedPartitions.filterInPlace(ps.contains)
+      positions.keys.filterNot(ps.contains).toList.foreach(positions.remove)
+      pausedPartitions.filterNot(ps.contains).toList.foreach(pausedPartitions.remove)
       assigned = ps
       sub = Assigned(ps)
     }
@@ -184,8 +184,8 @@ private[kafka] final class InMemoryConsumer[K, V](
             if (revoked.nonEmpty) maybeAutoCommit()
             val added = newAssignment -- assigned
             assigned = newAssignment
-            positions.filterInPlace((tp, _) => assigned.contains(tp))
-            pausedPartitions.filterInPlace(assigned.contains)
+            positions.keys.filterNot(assigned.contains).toList.foreach(positions.remove)
+            pausedPartitions.filterNot(assigned.contains).toList.foreach(pausedPartitions.remove)
             generation = g.generation
             Some((revoked, added, listener))
           } else None
@@ -379,7 +379,7 @@ private[kafka] final class InMemoryConsumer[K, V](
   override def committed(partition: TopicPartition): OffsetAndMetadata = committed(partition, Duration.ZERO)
 
   override def committed(partition: TopicPartition, timeout: Duration): OffsetAndMetadata =
-    committed(java.util.Set.of(partition)).get(partition)
+    committed(java.util.Collections.singleton(partition)).get(partition)
 
   override def committed(partitions: java.util.Set[TopicPartition]): java.util.Map[TopicPartition, OffsetAndMetadata] =
     committed(partitions, Duration.ZERO)
@@ -473,7 +473,7 @@ private[kafka] final class InMemoryConsumer[K, V](
 
   override def enforceRebalance(reason: String): Unit = broker.synchronized { ensureOpen(); generation = -1 }
 
-  override def clientInstanceId(timeout: Duration): Uuid =
+  def clientInstanceId(timeout: Duration): Uuid =
     throw new IllegalStateException("Telemetry is not enabled (sparky-kafka in-memory consumer)")
 
   override def metrics(): java.util.Map[MetricName, _ <: Metric] = java.util.Collections.emptyMap()

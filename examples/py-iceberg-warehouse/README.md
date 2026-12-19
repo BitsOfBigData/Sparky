@@ -1,66 +1,143 @@
 # py-iceberg-warehouse
 
-Batched **Apache Iceberg** lakehouse example in Python (PySpark + `pytest`), tested across plain Spark (`stock`) and all three Sparky profiles (`singleNodeConfig`, `planRewrites`, `patchedEngine`).
+`py-iceberg-warehouse` is a Python (PySpark + `pytest`) Bronze → Silver → Gold batch warehouse built on six Apache Iceberg tables under a named Hadoop catalog (`local.<namespace>`): `customers`, `orders`, `dead_letter`, `inventory`, `daily_sales`, and `audit_log`.
 
-## Workload
+Each of its 46 tests runs inside a fresh Iceberg namespace (creating and dropping 6 Iceberg tables per test — 276 tables per suite run) and exercises Iceberg `MERGE INTO` (including `WHEN NOT MATCHED BY SOURCE THEN DELETE`), `UPDATE`, `DELETE`, hidden partitioning (`region, days(order_date)`), `VERSION AS OF` time travel, `.snapshots` / `.files` metadata tables, `ALTER TABLE ADD COLUMN` schema evolution, Python `@F.udf`, and Pandas `@F.pandas_udf`. No Kafka or Docker is required.
 
-A Bronze → Silver → Gold e-commerce batch warehouse built on 6 Iceberg tables under a Hadoop catalog (`local.<namespace>`):
+## Pipeline
 
+```text
+py-iceberg-warehouse  ·  PySpark Batch  ·  6 Apache Iceberg Tables (local.<ns>)
+
+  1. Customers (Bronze -> Silver)
+     customers DF -> Window(customer_id, updated_at desc)      [shuffle]
+                  -> [MERGE INTO] local.<ns>.customers         [shuffle]
+                     (partitioned by region; newest updated_at wins)
+                  -> deactivate_customers_in_region: [UPDATE] customers
+
+  2. Orders (Bronze -> Silver)
+     orders DF -> Window(order_id)                             [shuffle]
+               -> left join local.<ns>.customers               [shuffle]
+               -> FX to usd_amount_cents + validate
+                    ├── invalid -> [side output] [APPEND] local.<ns>.dead_letter
+                    └── valid   -> @F.udf classify_order_risk
+                                     ├─> [MERGE INTO] local.<ns>.orders [shuffle]
+                                     │   (partitioned by region, days(order_date))
+                                     └─> [APPEND] local.<ns>.audit_log
+               -> cancel_orders / delete_cancelled: [UPDATE] / [DELETE] orders
+
+  3. Inventory (Silver DML)
+     adjustments DF -> groupBy(sku, warehouse_region).agg(...) [shuffle]
+                    -> [MERGE INTO] local.<ns>.inventory       [shuffle]
+                       (clamp on_hand >= 0, backorder flag; by region)
+                    -> apply_region_cost_discount: [UPDATE] inventory
+                    -> purge_discontinued_inventory: [DELETE] inventory
+
+  4. Daily Sales (Silver -> Gold)
+     local.<ns>.orders (CONFIRMED / REFUNDED)
+        ├──> groupBy(date, region, customer_id) [shuffle]
+        │    -> Window top1 [shuffle] ──────────────────────────────┐
+        └──> groupBy(date, region).agg(count, sum, net) [shuffle] ──┤
+                                                                    v
+                                                     left join [shuffle]
+                                                                    │
+                                                                    v
+                                       [MERGE INTO] local.<ns>.daily_sales [shuffle]
+                                       (... WHEN NOT MATCHED BY SOURCE THEN DELETE)
+                                                                    │
+                                                                    v
+                                       @F.pandas_udf compute_margin_score (read path)
+
+legend: [shuffle] stage boundary · [MERGE INTO]/[UPDATE]/[DELETE]/[APPEND] Iceberg writes
+        [side output] dead_letter routing
 ```
-customers (batch DF) ──► dedup (Window) ──► MERGE INTO local.<ns>.customers (partitioned by region)
-                                                 │
-orders (batch DF) ─────► validate + FX + join ───┼──► bad rows ──► local.<ns>.dead_letter
-                         + Python @udf risk tag  ├──► MERGE INTO local.<ns>.orders (region, days(order_date))
-                                                 └──► append ────► local.<ns>.audit_log
 
-inventory deltas ──────► groupBy + clamp ───────────► MERGE INTO / UPDATE / DELETE local.<ns>.inventory
+## What the tests cover
 
-orders (Silver) ───────► Window top-customer + agg ─► MERGE INTO local.<ns>.daily_sales
-                         + Pandas @pandas_udf score   (... WHEN NOT MATCHED BY SOURCE THEN DELETE)
-```
-
-What the **46 `pytest` tests** across 5 modules exercise:
+46 sequential `pytest` tests across 5 modules under `examples/py-iceberg-warehouse/tests/`. Every test gets a unique namespace (`wh_<hash>`) and is cleaned up automatically by `sparky.isolated(spark)` via Spark's JVM `CatalogManager`.
 
 | Module | Tests | What it covers |
 |---|---:|---|
-| `tests/test_customers_merge.py` | 10 | Deduplication (`Window`), latest-timestamp-wins `MERGE INTO`, stale event rejection, cross-partition moves, regional `UPDATE`, bulk multi-region upsert |
-| `tests/test_orders_pipeline.py` | 10 | Multi-currency conversion, Python `@F.udf` risk tagging, dead-letter quarantine (invalid qty/price/currency, unknown/inactive customer), null-region fallback, order `UPDATE` + `DELETE` |
-| `tests/test_inventory_dml.py` | 10 | Stock delta `MERGE INTO`, non-negative clamping & backorder flags, conditional regional `UPDATE` discount, discontinued `DELETE`, multi-warehouse isolation, fulfillment joins |
-| `tests/test_daily_sales_rollup.py` | 10 | Daily/regional Gold `MERGE INTO` with `WHEN NOT MATCHED BY SOURCE THEN DELETE`, refund netting, window tie-breaking, `@F.pandas_udf` margin scoring, `sparky.assert_single_stage` |
-| `tests/test_time_travel_and_maintenance.py` | 6 | Snapshot history (`.snapshots`), time travel (`VERSION AS OF`), post-delete recovery, snapshot diffs, `.files` metadata table, schema evolution (`ALTER TABLE ADD COLUMN`) |
+| `test_customers_merge.py` | 10 | Initial insert, empty batch no-op, Window deduplication, `MERGE INTO` update + insert, stale update rejection, idempotent overwrite, cross-partition move (`EU → APAC`), soft deactivation, regional `UPDATE`, 40-customer multi-region upsert |
+| `test_orders_pipeline.py` | 10 | Valid ingestion + `audit_log`, empty batch no-op, EUR/GBP/PLN FX conversion, `@F.udf classify_order_risk`, dead-letter quarantine (bad qty/price/currency, unknown/inactive customer), null-region fallback, in-batch dedup, MERGE overwrite, `UPDATE` cancel + `DELETE` |
+| `test_inventory_dml.py` | 10 | Bulk SKU load, empty no-op, multi-delta aggregation, non-negative clamping + `backorder` flag, restock clearing backorder, regional cost discount `UPDATE`, discontinued `DELETE`, multi-region isolation, update-then-delete chain, fulfillment join |
+| `test_daily_sales_rollup.py` | 10 | Single-day and multi-region rollups, refund netting, `CANCELLED` exclusion, `WHEN NOT MATCHED BY SOURCE THEN DELETE`, idempotent recompute, `top_customer_id` lexicographical tie-break, multi-day partitioned rollup, `@F.pandas_udf compute_margin_score`, `sparky.assert_single_stage` |
+| `test_time_travel_and_maintenance.py` | 6 | `.snapshots` history, `VERSION AS OF` previous snapshot, post-delete recovery, snapshot diff (`subtract`), `.files` metadata table, `ALTER TABLE ADD COLUMN` schema evolution |
 
-Each test runs in a shared session-scoped `SparkSession` with `sparky.isolated(spark)` automatically cleaning up temp views, runtime confs, and v2 Iceberg namespaces/tables between tests.
+## Adopting Sparky
 
-## Running the tests
+### 1. The session (required)
 
-From the repository root (after building Sparky JARs with `sbt packageBin`, running `python3 sparky-python/scripts/sync_jars.py`, and installing `sparky-python` into `.venv`):
+Swap `SparkSession.builder` for `SparkySession.builder` in `conftest.py` using `sparky.env_configured(...)` so `--sparky-profile` or `SPARKY_PROFILE` switches profiles from the command line, and wrap each test in `sparky.isolated(spark)` to reset views, confs, and Iceberg namespaces. This suite uses no Kafka.
 
-```bash
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -v examples/py-iceberg-warehouse
+*File: `examples/py-iceberg-warehouse/tests/conftest.py`*
 
-# Switch profile via CLI flag or SPARKY_PROFILE env var:
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=stock examples/py-iceberg-warehouse
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=singleNodeConfig examples/py-iceberg-warehouse
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=planRewrites examples/py-iceberg-warehouse
-JAVA_HOME=~/.local/opt/jdk21 sparky-python/.venv/bin/pytest -q --sparky-profile=patchedEngine examples/py-iceberg-warehouse
+Before:
+
+```python
+from pyspark.sql import SparkSession
+
+session = (
+    SparkSession.builder
+    .appName("py-iceberg-warehouse")
+    .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
+    .config("spark.sql.catalog.local", "org.apache.iceberg.spark.SparkCatalog")
+    .config("spark.sql.catalog.local.type", "hadoop")
+    .config("spark.sql.catalog.local.warehouse", warehouse)
+    .config("spark.sql.session.timeZone", "UTC")
+    .getOrCreate()
+)
 ```
 
-## Benchmark results (2026-12-14)
+After:
 
-Measured sequentially on the same machine (JDK 21, Python 3.14, PySpark 4.2.0, `iceberg-spark-runtime-4.2_2.13:1.13.0-SNAPSHOT`, warm Ivy cache). Pytest time includes JVM + Py4J gateway boot (~6.5 s) and all **46 tests** (creating and dropping 6 Iceberg tables per test = 276 tables):
+```python
+import sparky_pyspark as sparky
+from sparky_pyspark import SparkySession
 
-| Profile | Result | Initial spike | Final (with PySpark opts) | Speedup vs. `stock` |
-|---|---|---:|---:|---:|
-| `stock` | 46 passed | 64.33 s | 64.33 s | 1.00× |
-| `singleNodeConfig` | 46 passed | 60.53 s | **52.42 s** | **1.23×** |
-| `planRewrites` | 46 passed | 57.80 s | **36.22 s** | **1.78×** |
-| **`patchedEngine`** (`ICEBERG`) | **46 passed** | 44.56 s | **27.81 s** | **2.31×** |
+session = (
+    SparkySession.builder
+    .appName("py-iceberg-warehouse")
+    .profile(sparky.env_configured(default="patchedEngine"), components=["iceberg"])
+    .with_iceberg(catalog="local", warehouse=warehouse)
+    .config("spark.sql.session.timeZone", "UTC")
+    .getOrCreate()
+)
+```
 
-### Profiling notes
+Switch profiles on the command line via `--sparky-profile=<stock|singleNodeConfig|planRewrites|patchedEngine>`.
 
-Every `MERGE INTO` and `APPEND` in this suite executes through Sparky's `InMemoryIcebergDml` with **0 fallbacks**. Excluding the ~6.5 s JVM + Ivy boot, the 46 Iceberg tests complete in **~21.3 s (~460 ms/test)**:
+## Benchmark
 
-- **`createDataFrame` → JVM `LocalRelation` (`planRewrites` & `patchedEngine`):** bypasses PySpark's `PythonRDD` daemon round-trip for small local test inputs via `PyLocalRelationBridge` (~6.4 ms vs ~60 ms per `createDataFrame + collect`, **9.3× faster**), cutting `patchedEngine` from **44.56 s → 30.62 s**.
-- **Unix Domain Sockets (`spark.python.unix.domain.socket.enabled=true` on POSIX):** eliminates Linux's 40 ms loopback TCP Delayed ACK stall on reused Python UDF workers (**67.5 ms → 25.0 ms** per `@F.udf` call).
-- **Named Iceberg catalog tuning + direct JVM v2 catalog isolation:** `IcebergSupport.adjustOptions` mirrors Sparky's catalog settings onto named catalogs (`local.*`), and `Isolation` snapshots/drops v2 namespaces & tables via Spark's JVM `CatalogManager` directly (**124 ms → 14 ms** per test), bringing `patchedEngine` down to **27.81 s (2.31× vs. `stock`)**.
-- **Remaining floor (~460 ms/test warm):** 6 Iceberg `CREATE TABLE` DDL commits (~154 ms/test) + Python `@F.udf` / `@F.pandas_udf` worker IPC + Iceberg Parquet writes.
+2026-12-14, 16-core Linux, JDK 21, Python 3.14, PySpark 4.2.0, `iceberg-spark-runtime-4.2_2.13:1.13.0-SNAPSHOT` (Apache Snapshots), warm Ivy cache. Single sequential `pytest` run per profile (no `pytest-xdist`). Total time includes ~6.5 s of JVM + Py4J boot and creating/dropping 276 Iceberg tables across all 46 tests.
+
+| Profile | Result | Pytest time | Speedup vs `stock` |
+|---|---|---:|---:|
+| `stock` (plain Spark + Iceberg) | 46 passed | 64.33 s | 1.00× |
+| `singleNodeConfig` | 46 passed | 52.42 s | 1.23× |
+| `planRewrites` | 46 passed | 36.22 s | 1.78× |
+| `patchedEngine` (`ICEBERG`) | 46 passed | 27.81 s | 2.31× |
+
+Every `MERGE INTO`, `UPDATE`, `DELETE`, and `APPEND` runs through `InMemoryIcebergDml` with zero fallbacks; `PyLocalRelationBridge` removes `PythonRDD` overhead from `createDataFrame` test fixtures, and `IcebergSupport` mirrors catalog tuning onto the named `local` catalog.
+
+## Reproduce
+
+No Docker required. From the repository root:
+
+```bash
+sbt packageBin
+python3 sparky-python/scripts/sync_jars.py
+pip install -e ./sparky-python
+
+pytest -v examples/py-iceberg-warehouse/tests
+
+# Compare profiles without changing code:
+pytest -q --sparky-profile=stock examples/py-iceberg-warehouse/tests
+pytest -q --sparky-profile=singleNodeConfig examples/py-iceberg-warehouse/tests
+pytest -q --sparky-profile=planRewrites examples/py-iceberg-warehouse/tests
+pytest -q --sparky-profile=patchedEngine examples/py-iceberg-warehouse/tests
+```
+
+## Source
+
+Browse the complete project on GitHub: [examples/py-iceberg-warehouse](https://github.com/BitsOfBigData/Sparky/tree/main/examples/py-iceberg-warehouse).

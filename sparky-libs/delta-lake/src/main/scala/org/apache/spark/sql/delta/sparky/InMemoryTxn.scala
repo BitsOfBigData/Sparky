@@ -34,12 +34,6 @@ private[sparky] object InMemoryTxn {
    * from the file statistics of the actions (private in Delta's commands).
    */
   def validateNumRecords(spark: SparkSession, actions: Seq[org.apache.spark.sql.delta.actions.Action],
-      operation: String, valid: (Long, Long) => Boolean): Unit = {
-    val stats = org.apache.spark.sql.delta.NumRecordsStats.fromActions(actions)
-    for (added <- stats.numLogicalRecordsAdded; removed <- stats.numLogicalRecordsRemoved) {
-      if (!valid(added, removed) && spark.sessionState.conf.getConf(DeltaSQLConf.NUM_RECORDS_VALIDATION_ENABLED)) {
-        throw DeltaErrors.numRecordsMismatch(operation = operation, added, removed)
-      }
-    }
-  }
+      operation: String, valid: (Long, Long) => Boolean): Unit =
+    DeltaSparkCompat.validateTxnNumRecords(spark, actions, operation, valid)
 }

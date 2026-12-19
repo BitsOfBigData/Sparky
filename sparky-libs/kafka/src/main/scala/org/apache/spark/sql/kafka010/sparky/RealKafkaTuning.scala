@@ -6,7 +6,7 @@ import java.time.Duration
 import java.util.Locale
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedDeque, TimeoutException}
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.kafka.KafkaConfGroups
@@ -19,7 +19,6 @@ import org.apache.spark.sql.{Row, SQLContext}
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.expressions.UnsafeRow
 import org.apache.spark.sql.catalyst.util.CaseInsensitiveMap
-import org.apache.spark.sql.classic.ClassicConversions.castToImpl
 import org.apache.spark.sql.connector.catalog.{SupportsRead, Table}
 import org.apache.spark.sql.connector.read.{Batch, InputPartition, PartitionReader, PartitionReaderFactory, Scan}
 import org.apache.spark.sql.connector.read.streaming.{ContinuousStream, MicroBatchStream}
@@ -283,10 +282,10 @@ private[kafka010] final class PooledRealKafkaRangeReader(
     poolKey = borrowed._1
     consumer = borrowed._2
     try {
-      consumer.assign(ju.List.of(tp))
+      consumer.assign(ju.Collections.singletonList(tp))
       val needsEarliest = range.fromOffset < 0 || range.untilOffset == KafkaOffsetRangeLimit.EARLIEST
-      lazy val earliest = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
-      lazy val latest   = consumer.endOffsets(ju.List.of(tp)).get(tp).longValue
+      lazy val earliest = consumer.beginningOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
+      lazy val latest   = consumer.endOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
 
       val resolvedFrom = range.fromOffset match {
         case KafkaOffsetRangeLimit.EARLIEST => earliest
@@ -330,10 +329,10 @@ private[kafka010] final class PooledRealKafkaRangeReader(
   override def hasNext: Boolean = {
     if (closed) return buffer.hasNext
     while (!buffer.hasNext && nextOffset < until) {
-      val deadlineNs = System.nanoTime() + Math.max(1L, pollTimeoutMs) * 1_000_000L
+      val deadlineNs = System.nanoTime() + Math.max(1L, pollTimeoutMs) * 1000000L
       var fetched = false
       while (!fetched && nextOffset < until) {
-        val remainingMs = (deadlineNs - System.nanoTime()) / 1_000_000L
+        val remainingMs = (deadlineNs - System.nanoTime()) / 1000000L
         val stepMs = Math.max(1L, Math.min(remainingMs, 100L))
         try {
           val polled = consumer.poll(Duration.ofMillis(stepMs)).records(tp)
@@ -349,8 +348,8 @@ private[kafka010] final class PooledRealKafkaRangeReader(
             // Control/aborted records advanced position past nextOffset
             nextOffset = Math.min(posAfter, until)
           } else {
-            val earliest = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
-            val latest   = consumer.endOffsets(ju.List.of(tp)).get(tp).longValue
+            val earliest = consumer.beginningOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
+            val latest   = consumer.endOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
             if (nextOffset < earliest) {
               lost(s"Cannot fetch offset $nextOffset of $tp: earliest available offset is $earliest.")
               nextOffset = Math.min(earliest, until)
@@ -366,7 +365,7 @@ private[kafka010] final class PooledRealKafkaRangeReader(
           }
         } catch {
           case e: OffsetOutOfRangeException =>
-            val earliest = consumer.beginningOffsets(ju.List.of(tp)).get(tp).longValue
+            val earliest = consumer.beginningOffsets(ju.Collections.singletonList(tp)).get(tp).longValue
             lost(s"Offset $nextOffset of $tp is out of range (earliest: $earliest): ${e.getMessage}")
             nextOffset = Math.min(earliest, until)
             if (nextOffset < until) consumer.seek(tp, nextOffset)
@@ -514,7 +513,8 @@ private[kafka010] final class PooledRealKafkaRelation(
         try records.map(toRow).toVector finally records.close()
       }
     }
-    sqlContext.internalCreateDataFrame(rdd.setName("kafka (sparky pooled)"), schema).rdd
+    org.apache.spark.sql.sparky.SparkSessionCompat.internalCreateDataFrame(
+      sqlContext, rdd.setName("kafka (sparky pooled)"), schema).rdd
   }
 
   override def toString: String = s"PooledRealKafkaRelation(start=$startingOffsets, end=$endingOffsets)"

@@ -144,4 +144,23 @@ class SingleStageRuleSpec extends AnyFunSuite with BeforeAndAfterAll {
     val expected = Seq(Row(Double.NaN, "a", "x"), Row(1.0, "c", "z")).map(_.toString).sorted
     assert(rows(left.join(right, "k").select("k", "l", "r")) == expected)
   }
+
+  test("misconfiguration (shuffle partitions != 1) is reported, and fails in strict mode") {
+    val s = spark
+    import s.implicits._
+    def df = Seq((1, 1.0), (2, 2.0)).toDF("k", "v").groupBy("k").count()
+    spark.conf.set("spark.sql.shuffle.partitions", "3")
+    try {
+      spark.conf.set(SparkyConf.Strict, "true")
+      val e = intercept[IllegalStateException](df.collect())
+      assert(e.getMessage.contains("spark.sql.shuffle.partitions=3"), e.getMessage)
+      spark.conf.unset(SparkyConf.Strict)
+
+      assert(df.collect().length == 2)
+      assert(SparkyGuard.recentEvents.exists(_.contains("the profile's settings are not")), SparkyGuard.recentEvents)
+    } finally {
+      spark.conf.unset(SparkyConf.Strict)
+      spark.conf.set("spark.sql.shuffle.partitions", "1")
+    }
+  }
 }

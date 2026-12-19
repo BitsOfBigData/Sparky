@@ -17,7 +17,7 @@ def spark() -> SparkSession:
     session = (
         SparkySession.builder
         .appName("py-delta-streaming")
-        .profile("patchedEngine", components=["delta"])
+        .profile(sparky.env_configured(default="patchedEngine", components=["delta"]))
         .with_delta_pip()
         .with_kafka()
         .config("spark.sql.session.timeZone", "UTC")

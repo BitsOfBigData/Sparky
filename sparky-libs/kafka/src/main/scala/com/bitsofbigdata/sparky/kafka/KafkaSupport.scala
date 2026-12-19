@@ -2,6 +2,7 @@ package com.bitsofbigdata.sparky.kafka
 
 import com.bitsofbigdata.sparky.{ComponentSupport, ConfGroup, ProfileLevel, SparkyComponents}
 import com.bitsofbigdata.sparky.kafka.spark.SparkyKafkaSparkExtensions
+import org.apache.spark.sql.SparkSessionExtensions
 
 /** [[SparkyComponents.KAFKA]]: registered through ServiceLoader. */
 class KafkaSupport extends ComponentSupport {
@@ -9,7 +10,8 @@ class KafkaSupport extends ComponentSupport {
   override def component: SparkyComponents = SparkyComponents.KAFKA
 
   override def groups(level: ProfileLevel): Seq[ConfGroup] =
-    KafkaConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
+    if (level == ProfileLevel.STOCK) Nil
+    else KafkaConfGroups.forLevel(patchedEngine = level.includes(ProfileLevel.PATCHED_ENGINE))
 
   override def claimsDefaultCatalog: Boolean = false
 
@@ -20,4 +22,7 @@ class KafkaSupport extends ComponentSupport {
       throw new IllegalStateException(
         "sparky: KAFKA needs org.apache.spark:spark-sql-kafka-0-10 on the classpath (sparky-kafka declares it Provided)")
     }
+
+  override def registerExtensions(extensions: SparkSessionExtensions): Unit =
+    new SparkyKafkaSparkExtensions().apply(extensions)
 }

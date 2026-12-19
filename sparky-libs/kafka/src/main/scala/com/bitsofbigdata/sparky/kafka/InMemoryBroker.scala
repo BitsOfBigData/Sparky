@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.function.{Consumer => JConsumer}
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
 import com.bitsofbigdata.sparky.{KafkaBroker, KafkaTap, KafkaTapBuilder, KafkaTransaction}
@@ -166,7 +166,7 @@ private[kafka] class InMemoryBroker(host: String, val settings: BrokerSettings) 
   def deleteTopic(name: String): Unit = synchronized {
     checkOpen()
     if (topicsByName.remove(name).isDefined) {
-      groups.values.foreach(g => g.offsets.filterInPlace((tp, _) => tp.topic != name))
+      groups.values.foreach(g => g.offsets.keys.filter(_.topic == name).toList.foreach(g.offsets.remove))
       metadataVersion += 1
       notifyAll()
     }
@@ -612,8 +612,8 @@ private[kafka] object Topic {
     if (name == null || name.isEmpty) throw new InvalidTopicException("Topic name is illegal, it can't be empty")
     if (name == "." || name == "..") throw new InvalidTopicException("Topic name cannot be \".\" or \"..\"")
     if (name.length > 249) throw new InvalidTopicException(s"Topic name is illegal, it can't be longer than 249 characters, topic name: $name")
-    if (!Legal.matches(name))
-      throw new InvalidTopicException(s"Topic name \"$name\" is illegal, it contains a character other than ASCII alphanumerics, '.', '_' and '-'")
+    if (!Legal.pattern.matcher(name).matches())
+      throw new InvalidTopicException(s"""Topic name "$name" is illegal, it contains a character other than ASCII alphanumerics, '.', '_' and '-'""")
   }
 }
 
@@ -630,7 +630,7 @@ private[kafka] object Configs {
   def instance[T](configs: Map[String, AnyRef], key: String, isKey: Boolean): T = {
     val obj: AnyRef = configs.get(key) match {
       case None | Some(null) =>
-        throw new org.apache.kafka.common.config.ConfigException(s"Missing required configuration \"$key\" which has no default value.")
+        throw new org.apache.kafka.common.config.ConfigException(s"""Missing required configuration "$key" which has no default value.""")
       case Some(c: Class[_]) => c.getDeclaredConstructor().newInstance().asInstanceOf[AnyRef]
       case Some(s: String)   => Class.forName(s.trim, true, Thread.currentThread().getContextClassLoader)
           .getDeclaredConstructor().newInstance().asInstanceOf[AnyRef]
@@ -705,7 +705,7 @@ private[kafka] object Settings {
     case _       => throw invalid(key, v, "true or false")
   }
 
-  def int(key: String, v: String): Int = v.trim.toIntOption.getOrElse(throw invalid(key, v, "an integer"))
+  def int(key: String, v: String): Int = scala.util.Try(v.trim.toInt).toOption.getOrElse(throw invalid(key, v, "an integer"))
 
   def timestampType(key: String, v: String): TimestampType = v.trim match {
     case "CreateTime"    => TimestampType.CREATE_TIME

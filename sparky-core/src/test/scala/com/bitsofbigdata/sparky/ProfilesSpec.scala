@@ -6,11 +6,15 @@ import org.scalatest.funsuite.AnyFunSuite
 class ProfilesSpec extends AnyFunSuite {
 
   test("every level contains the previous one") {
-    val levels = Seq(SparkyProfiles.singleNodeConfig(), SparkyProfiles.planRewrites(), SparkyProfiles.patchedEngine())
+    val levels = Seq(
+      SparkyProfiles.stock(),
+      SparkyProfiles.singleNodeConfig(),
+      SparkyProfiles.planRewrites(),
+      SparkyProfiles.patchedEngine())
     levels.sliding(2).foreach { case Seq(lower, higher) =>
       assert(lower.groupNames.forall(higher.groupNames.contains), s"$lower not in $higher")
     }
-    assert(levels.map(_.name) == Seq("singleNodeConfig", "planRewrites", "patchedEngine"))
+    assert(levels.map(_.name) == Seq("stock", "singleNodeConfig", "planRewrites", "patchedEngine"))
   }
 
   test("singleNodeConfig is settings only: no plan rule, no inline jobs") {
@@ -36,9 +40,64 @@ class ProfilesSpec extends AnyFunSuite {
   }
 
   test("fromName round-trips the profile name and components") {
+    assert(SparkyProfiles.fromName("stock", "") == SparkyProfiles.stock())
     assert(SparkyProfiles.fromName("planRewrites", "") == SparkyProfiles.planRewrites())
     assert(SparkyProfiles.fromName("PATCHED_ENGINE", " ") == SparkyProfiles.patchedEngine())
-    intercept[IllegalArgumentException](SparkyProfiles.fromName("fastest", ""))
+    val err = intercept[IllegalArgumentException](SparkyProfiles.fromName("fastest", ""))
+    assert(err.getMessage.contains("stock"), err.getMessage)
+    assert(err.getMessage.contains("singleNodeConfig"), err.getMessage)
+    assert(err.getMessage.contains("planRewrites"), err.getMessage)
+    assert(err.getMessage.contains("patchedEngine"), err.getMessage)
+  }
+
+  test("stock profile applies no core groups") {
+    val s = SparkyProfiles.stock()
+    assert(s.level == ProfileLevel.STOCK)
+    assert(s.groupNames.isEmpty)
+    assert(!s.settings.contains(SparkyConf.SingleStageEnabled))
+    assert(!s.settings.contains(SparkyConf.FastRuleExecEnabled))
+    assert(!s.settings.contains(SparkyConf.InlineEnabled))
+  }
+
+  test("envConfigured uses -Dsparky.profile when set, falls back to default, and ignores missing groups in .without") {
+    val prev = sys.props.get(SparkyProfiles.ProfileProperty)
+    try {
+      sys.props.remove(SparkyProfiles.ProfileProperty)
+      val defProf = SparkyProfiles.envConfigured(default = SparkyProfiles.patchedEngine(SparkyComponents.NONE))
+      assert(defProf.level == ProfileLevel.PATCHED_ENGINE)
+      assert(defProf.envConfigured)
+      assert(defProf.sourceDescription == "default")
+      assert(defProf.components.isEmpty && !defProf.autoDetected)
+
+      sys.props.put(SparkyProfiles.ProfileProperty, "singleNodeConfig")
+      val overridden = SparkyProfiles.envConfigured(default = SparkyProfiles.patchedEngine(SparkyComponents.NONE))
+      assert(overridden.level == ProfileLevel.SINGLE_NODE_CONFIG)
+      assert(overridden.sourceDescription == "-Dsparky.profile")
+      assert(overridden.components.isEmpty && !overridden.autoDetected)
+      // Dropping a higher-level group on an envConfigured profile does not throw when env chooses a lower level.
+      val dropped = overridden.without("inline", "fast-rule-exec")
+      assert(dropped.level == ProfileLevel.SINGLE_NODE_CONFIG)
+
+      sys.props.put(SparkyProfiles.ProfileProperty, "stock")
+      val stockOverridden = SparkyProfiles.envConfigured(default = SparkyProfiles.patchedEngine(SparkyComponents.NONE).without("inline"))
+      assert(stockOverridden.level == ProfileLevel.STOCK)
+      assert(stockOverridden.groupNames.isEmpty)
+
+      sys.props.put(SparkyProfiles.ProfileProperty, "stock")
+      val warn = SparkySession.fixedProfileEnvWarning(SparkyProfiles.patchedEngine(SparkyComponents.NONE))
+      assert(warn.exists(w => w.contains("stock") && w.contains("patchedEngine") && w.contains("envConfigured")), warn)
+      assert(SparkySession.fixedProfileEnvWarning(SparkyProfiles.stock(SparkyComponents.NONE)).isEmpty)
+      assert(SparkySession.fixedProfileEnvWarning(SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine(SparkyComponents.NONE))).isEmpty)
+
+      sys.props.put(SparkyProfiles.ProfileProperty, "unknownLevel")
+      val err = intercept[IllegalArgumentException](SparkyProfiles.envConfigured())
+      assert(err.getMessage.contains("stock") && err.getMessage.contains("patchedEngine"), err.getMessage)
+    } finally {
+      prev match {
+        case Some(v) => sys.props.put(SparkyProfiles.ProfileProperty, v)
+        case None    => sys.props.remove(SparkyProfiles.ProfileProperty)
+      }
+    }
   }
 
   test("a component whose module is missing fails with the module's name") {

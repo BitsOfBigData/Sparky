@@ -21,41 +21,33 @@ import org.scalatest.funsuite.AnyFunSuite
  */
 object OrderLakehouseSession {
 
-  val profileName: String    = sys.props.getOrElse("sparky.profile", sys.env.getOrElse("SPARKY_PROFILE", "patchedEngine")).trim
   val icebergTuning: Boolean = !sys.props.get("orderlakehouse.icebergTuning").contains("false")
-  val isStock: Boolean       = profileName.equalsIgnoreCase("stock")
+
+  lazy val profile: Profile = {
+    val base = SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine(SparkyComponents.ICEBERG))
+    if (icebergTuning) base
+    else {
+      // Strip every Iceberg group except `iceberg-wiring` so standard sparky-core runs Iceberg untuned.
+      val strip = base.groupNames.filter(g => g.startsWith("iceberg-") && g != IcebergConfGroups.wiring.name)
+      base.without(strip: _*)
+    }
+  }
+
+  def profileName: String = profile.name
+  def isStock: Boolean    = profile.level == ProfileLevel.STOCK
+
+  private val tableSeq = new AtomicInteger(0)
+  def nextTablePrefix(): String = s"t${tableSeq.incrementAndGet()}_"
 
   lazy val spark: SparkSession = {
     val wh = Files.createTempDirectory("order-lakehouse-wh-").toAbsolutePath.toString
-    if (isStock) {
-      SparkSession.builder()
-        .master("local[*]")
-        .appName("order-lakehouse-stock")
-        .config("spark.ui.enabled", "false")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.warehouse.dir", wh)
-        .config("spark.sql.extensions", IcebergConfGroups.IcebergExtension)
-        .config("spark.sql.catalog.spark_catalog", IcebergConfGroups.IcebergSessionCatalog)
-        .config("spark.sql.catalog.spark_catalog.type", "hadoop")
-        .config("spark.sql.catalog.spark_catalog.warehouse", wh)
-        .getOrCreate()
-    } else {
-      val level = ProfileLevel.fromName(profileName)
-      val base: Profile = SparkyProfiles.of(level, SparkyComponents.ICEBERG)
-      val effective: Profile =
-        if (icebergTuning) base
-        else {
-          // Strip every Iceberg group except `iceberg-wiring` so standard sparky-core runs Iceberg untuned.
-          val strip = base.groupNames.filter(g => g.startsWith("iceberg-") && g != IcebergConfGroups.wiring.name)
-          base.without(strip: _*)
-        }
-      SparkySession.builder()
-        .profile(effective)
-        .appName(s"order-lakehouse-$profileName")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.sql.warehouse.dir", wh)
-        .getOrCreate()
-    }
+    SparkySession.builder()
+      .profile(profile)
+      .appName(s"order-lakehouse-${profile.name}")
+      .config("spark.ui.enabled", "false")
+      .config("spark.sql.session.timeZone", "UTC")
+      .config("spark.sql.warehouse.dir", wh)
+      .getOrCreate()
   }
 }
 
@@ -106,8 +98,6 @@ final class LakehouseFixture(
 trait OrderLakehouseSuite extends AnyFunSuite with ParallelTestExecution {
   import DataFrameAssertions._
 
-  private val seq = new AtomicInteger(0)
-
   override def run(testName: Option[String], args: Args): Status = {
     val effectiveArgs =
       if (sys.env.get("ORDER_LAKEHOUSE_PARALLEL").contains("false")) args.copy(distributor = None)
@@ -116,7 +106,7 @@ trait OrderLakehouseSuite extends AnyFunSuite with ParallelTestExecution {
   }
 
   protected def withLakehouse(body: LakehouseFixture => Unit): Unit = {
-    val id = s"t${seq.incrementAndGet()}_${System.nanoTime() & 0xfffff}_"
+    val id = OrderLakehouseSession.nextTablePrefix()
     val session = OrderLakehouseSession.spark.newSession()
     val snap = Isolation.snapshot(session, Isolation.Options.Parallel)
     val kafka = SparkyExtensions.InMemoryKafka.newBroker()

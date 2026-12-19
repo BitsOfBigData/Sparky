@@ -1,6 +1,6 @@
 package org.apache.spark.sql.kafka010.sparky
 
-import scala.jdk.CollectionConverters._
+import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import org.apache.spark.sql.catalyst.plans.logical.LogicalPlan
 import org.apache.spark.sql.catalyst.rules.Rule
@@ -50,8 +50,12 @@ private[kafka010] final class InMemoryKafkaTable(delegate: Table) extends Table 
       private val params = CaseInsensitiveMap(info.options.asScala.toMap)
       private val topic = params.get(KafkaSourceProvider.TOPIC_OPTION_KEY).map(_.trim)
       override def build(): Write = {
-        KafkaWriter.validateQuery(org.apache.spark.sql.catalyst.types.DataTypeUtils.toAttributes(info.schema()), topic)
-        InMemoryKafkaWrite(topic, KafkaSourceProvider.kafkaParamsForProducer(params), info.schema())
+        val producerParams = KafkaSourceProvider.kafkaParamsForProducer(params)
+        KafkaVersionCompat.validateQuery(
+          org.apache.spark.sql.catalyst.types.DataTypeUtils.toAttributes(info.schema()),
+          producerParams,
+          topic)
+        InMemoryKafkaWrite(topic, producerParams, info.schema())
       }
       override def truncate(): WriteBuilder = this
     }
