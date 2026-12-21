@@ -15,6 +15,7 @@ import org.apache.spark.scheduler.{InlineJob, SparkListener, SparkListenerEvent,
  * `multiStageJobs`: jobs whose DAG has more than one stage, i.e. jobs with a shuffle left. (Jobs
  * can also have zero stages: Delta runs jobs over empty RDDs, so `stages == jobs` is no check.)
  */
+@com.bitsofbigdata.sparky.Experimental
 final case class JobCounts(jobs: Long, stages: Long, tasks: Long, multiStageJobs: Long = 0, inlineJobs: Long = 0) {
   def -(other: JobCounts): JobCounts =
     JobCounts(jobs - other.jobs, stages - other.stages, tasks - other.tasks, multiStageJobs - other.multiStageJobs,
@@ -25,6 +26,7 @@ final case class JobCounts(jobs: Long, stages: Long, tasks: Long, multiStageJobs
 }
 
 /** One finished job: where it was started from and how long it took (submission to end). */
+@com.bitsofbigdata.sparky.Experimental
 final case class JobTrace(jobId: Int, description: String, durationMs: Long, stages: Int)
 
 /**
@@ -36,6 +38,7 @@ final case class JobTrace(jobId: Int, description: String, durationMs: Long, sta
  * that those jobs carry. Work of other threads, such as tests running at the same time on the same
  * SparkContext, is not counted.
  */
+@com.bitsofbigdata.sparky.Experimental
 final class JobStats private (scRef: WeakReference[SparkContext]) extends SparkListener {
   private val jobs   = new AtomicLong()
   private val stages = new AtomicLong()
@@ -168,6 +171,7 @@ final class JobStats private (scRef: WeakReference[SparkContext]) extends SparkL
   }
 }
 
+@com.bitsofbigdata.sparky.Experimental
 object JobStats {
 
   /** Local property naming the running `measure` scopes of a thread (comma-separated ids). */

@@ -18,8 +18,7 @@ import org.apache.kafka.common.errors.{InterruptException, WakeupException}
 import org.apache.kafka.common.serialization.Deserializer
 
 /**
- * Background polling [[KafkaTap]] backed by any Kafka `Consumer[K, V]` (works identically on both
- * [[InMemoryBroker]] and [[RealKafkaBroker]]). Uses manual `assign` + `partitionsFor` instead of
+ * Background polling [[KafkaTap]] backed by any Kafka `Consumer[K, V]`. Uses manual `assign` + `partitionsFor` instead of
  * consumer-group `subscribe` so startup avoids group-coordinator rebalance latency.
  */
 private[kafka] final class PollingKafkaTap[K, V](

@@ -24,6 +24,7 @@ import org.apache.hadoop.fs.permission.FsPermission
  * `Files.readSymbolicLink` instead of `readlink`. Everything else, including `rename`
  * (and with it commit atomicity), is Hadoop's implementation.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class FastRawLocalFileSystem extends RawLocalFileSystem {
 
   override def setPermission(p: Path, permission: FsPermission): Unit =
@@ -66,14 +67,17 @@ class FastRawLocalFileSystem extends RawLocalFileSystem {
 }
 
 /** `fs.file.impl`: Hadoop's checksummed `LocalFileSystem` over [[FastRawLocalFileSystem]]. */
+@com.bitsofbigdata.sparky.InternalApi
 class FastLocalFileSystem extends LocalFileSystem(new FastRawLocalFileSystem)
 
 /** `fs.AbstractFileSystem.file.impl` (FileContext API): Hadoop's `LocalFs` over [[FastRawLocalFileSystem]]. */
+@com.bitsofbigdata.sparky.InternalApi
 class FastLocalFs(uri: URI, conf: Configuration) extends ChecksumFs(new FastRawLocalFs(uri, conf)) {
   def this(conf: Configuration) = this(FsConstants.LOCAL_FS_URI, conf)
 }
 
 /** Hadoop's `RawLocalFs` (package-private constructors) over [[FastRawLocalFileSystem]]. */
+@com.bitsofbigdata.sparky.InternalApi
 class FastRawLocalFs(uri: URI, conf: Configuration)
     extends DelegateToFileSystem(uri, new FastRawLocalFileSystem, conf, FsConstants.LOCAL_FS_URI.getScheme, false) {
   override def getUriDefaultPort: Int = -1

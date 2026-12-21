@@ -5,17 +5,16 @@ import com.bitsofbigdata.sparky.ConfGroup
 /**
  * Real-broker Kafka tuning groups of [[com.bitsofbigdata.sparky.SparkyComponents.KAFKA]].
  *
- * Unlike `SparkyExtensions.InMemoryKafka` (which replaces the broker for `sparkykafka://`
- * addresses), these groups speed up Spark's `format("kafka")` against a **real** Kafka broker
- * (e.g. Testcontainers):
+ * Tune Spark reads and writes against a Kafka broker:
  *
- *  - [[semanticsPreserving]] (every profile): disables background cache evictor threads and
+ *  - [[semanticsPreserving]] (every non-stock profile): disables background cache evictor threads and
  *    injects fast test-oriented defaults (`fetch.max.wait.ms=10`, `fetchOffset.retryIntervalMs=50`,
  *    `retry.backoff.ms=10`, `linger.ms=0`) whenever not explicitly set by the user.
  *  - [[patchedEngineOnly]] (`patchedEngine`): pools real driver `AdminClient` and executor
  *    `KafkaConsumer` instances across queries/tests (eliminating per-query connection churn) and
  *    sets lean producer defaults (`acks=1`, `enable.idempotence=false`).
  */
+@com.bitsofbigdata.sparky.Experimental
 object KafkaConfGroups {
 
   /** Inject fast client/connector defaults into real `format("kafka")` sources and sinks. */

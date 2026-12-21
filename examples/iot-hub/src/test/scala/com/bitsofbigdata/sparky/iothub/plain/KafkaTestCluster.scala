@@ -15,11 +15,11 @@ import org.testcontainers.utility.DockerImageName
 
 /**
  * One Kafka broker per test JVM (testcontainers, `apache/kafka-native`), removed when the JVM exits.
- * Used by [[OriginalIotHubSuite]] only; [[SparkyIotHubSuite]] gives every hub an in-memory broker.
+ * Shared by both implementations of the plain fixture.
  */
 object KafkaTestCluster {
 
-  val Image = "apache/kafka-native:4.1.1"
+  val Image = "apache/kafka-native:4.0.0"
 
   lazy val container: KafkaContainer = {
     val c = new KafkaContainer(DockerImageName.parse(Image))
@@ -27,7 +27,7 @@ object KafkaTestCluster {
     c
   }
 
-  def bootstrapServers: String = container.getBootstrapServers
+  lazy val bootstrapServers: String = sys.env.getOrElse("SPARKY_EXAMPLE_KAFKA", container.getBootstrapServers)
 
   /**
    * Spark's Kafka consumer waits up to `fetch.max.wait.ms` (default 500 ms) at the end of a

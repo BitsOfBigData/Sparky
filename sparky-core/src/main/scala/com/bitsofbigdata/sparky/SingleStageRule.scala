@@ -34,6 +34,7 @@ import org.apache.spark.sql.internal.SQLConf
  * a 1-partition shuffle above the union) and that is collapsed too. If the result still fails
  * `ValidateRequirements`, the original plan is kept.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object SingleStageRule extends Rule[SparkPlan] {
 
   override def apply(plan: SparkPlan): SparkPlan = {
@@ -107,6 +108,7 @@ object SingleStageRule extends Rule[SparkPlan] {
  * is not, and then the rule silently has nothing to do. Warns once per JVM and records a guard
  * event; with `spark.sparky.strict=true` the query fails instead.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object SparkySettingsCheck {
   private val log = org.slf4j.LoggerFactory.getLogger("com.bitsofbigdata.sparky")
   private val warned = new java.util.concurrent.atomic.AtomicBoolean(false)
@@ -132,6 +134,7 @@ object SparkySettingsCheck {
 }
 
 /** Records plans the rule refused to rewrite (inspectable from tests and the benchmark). */
+@com.bitsofbigdata.sparky.InternalApi
 object SparkyGuard {
   private val events = new ConcurrentLinkedQueue[String]()
   private val count  = new AtomicLong()

@@ -9,6 +9,7 @@ import org.apache.spark.{SparkConf, SparkContext}
  * leave per-task state in driver-side operators (e.g. `SortExec.rowSorter`, which executor tasks
  * only set on deserialized copies), so the check would fail on plans that already ran.
  */
+@com.bitsofbigdata.sparky.InternalApi
 abstract class InlineSparkContextBase(config: SparkConf) extends SparkContext(config) {
 
   /** Whether jobs started from the current thread run inline. */

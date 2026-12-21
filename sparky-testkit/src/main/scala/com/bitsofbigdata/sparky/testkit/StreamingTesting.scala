@@ -4,6 +4,7 @@ import org.apache.spark.sql.{DataFrame, Row}
 import org.apache.spark.sql.streaming.{DataStreamWriter, StreamingQuery, Trigger}
 
 /** Structured Streaming helpers as plain functions. */
+@com.bitsofbigdata.sparky.Experimental
 object StreamingTesting {
 
   /**

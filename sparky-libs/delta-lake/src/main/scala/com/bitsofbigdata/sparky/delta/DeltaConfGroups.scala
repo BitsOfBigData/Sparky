@@ -8,6 +8,7 @@ import com.bitsofbigdata.sparky.ConfGroup
  * commits, conflict detection, checksums and file statistics all stay. [[patchedEngineOnly]]
  * replaces Delta internals (profile `patchedEngine`). Keys verified against Delta 4.4.1.
  */
+@com.bitsofbigdata.sparky.Experimental
 object DeltaConfGroups {
 
   private val P = "spark.databricks.delta."

@@ -1,8 +1,9 @@
 package com.bitsofbigdata.sparky;
 
 /** How deep a profile reaches into Spark. Every level contains the previous one. */
+@com.bitsofbigdata.sparky.Stable
 public enum ProfileLevel {
-    /** Plain Spark ({@code local[*]}), component wiring, and in-memory Kafka when on the classpath. */
+    /** Plain Spark ({@code local[*]}), component wiring. */
     STOCK("stock"),
     /** Spark settings only, for single-node tests (CI). Stock Spark semantics and results. */
     SINGLE_NODE_CONFIG("singleNodeConfig"),

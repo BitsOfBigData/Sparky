@@ -4,48 +4,31 @@ import java.nio.file.{Files, Path}
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.collection.mutable.ArrayBuffer
 
 import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions, SparkyProfiles, SparkySession}
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.streaming.{StreamingQueryProgress, Trigger}
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.funsuite.AnyFunSuite
 
 /**
  * Integration tests of the job: Spark's own Kafka source and sink, the streaming query run with
  * `Trigger.AvailableNow`, the state in a fresh checkpoint per test.
  *
- * Written as a project without Sparky writes them, against Kafka in Docker. Adopting Sparky changed
- * the marked lines (session, broker address, test producer) and added `sparky-kafka` as a test
- * dependency: every test now gets its own in-memory broker, so suites run at the same time
- * (`testForkedParallel`) and no Docker is needed. The job's code did not change: Spark's
- * `format("kafka")` reaches the in-memory broker through `kafka.bootstrap.servers`.
+ * Each test has its own topics on a shared native Docker broker.
  */
-trait AnalyticsSuite extends AnyFunSuite with BeforeAndAfterEach with org.scalatest.LoneElement {
+trait AnalyticsSuite extends AnyFunSuite with org.scalatest.LoneElement {
 
   protected lazy val spark: SparkSession = TestSpark.session
 
   private val mapper = new ObjectMapper()
-  private val brokers = ArrayBuffer.empty[KafkaBroker]
-
-  override protected def afterEach(): Unit =
-    try super.afterEach()
-    finally {
-      brokers.synchronized {
-        brokers.foreach(b => try b.close() catch { case _: Throwable => () })
-        brokers.clear()
-      }
-    }
-
   protected val t0: Instant = Instant.parse("2026-11-27T10:00:00Z")
   protected def at(minutes: Int): Instant = t0.plusSeconds(minutes * 60L)
 
   protected def newAnalytics(kafkaOptions: Map[String, String] = Map.empty): Analytics = {
     val name = s"${getClass.getSimpleName.toLowerCase}-${TestSpark.nextId()}"
-    val broker = SparkyExtensions.InMemoryKafka.newBroker()
-    brokers.synchronized(brokers += broker)
+    val broker = TestSpark.kafka
+    broker.createTopics(s"$name-readings", s"$name-meter-stats")
     new Analytics(IotAnalyticsConfig(
       bootstrapServers = broker.bootstrapServers,
       readingsTopic = s"$name-readings",
@@ -104,6 +87,11 @@ object Stats {
 
 /** One session for the whole test JVM, shared by suites running at the same time. */
 object TestSpark {
+  lazy val kafka: KafkaBroker = {
+    val docker = SparkyExtensions.dockerKafka()
+    sys.env.get("SPARKY_EXAMPLE_KAFKA").fold(docker.start())(address => docker.connect(address))
+  }
+
 
   lazy val session: SparkSession =
     // Before Sparky:

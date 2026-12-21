@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from typing import Dict, Optional
 import pytest
 from pyspark.sql import SparkSession
@@ -62,3 +63,22 @@ def event_json(
 def seed_customers(spark: SparkSession, paths: LedgerPaths, rows) -> None:
     df = spark.createDataFrame(rows, schema=CUSTOMER_DIM_SCHEMA)
     df.write.format("delta").mode("overwrite").save(paths.customers)
+
+
+def _topic(broker, prefix):
+    topic = f"{prefix}-{uuid4().hex}"
+    broker.create_topic(topic)
+    try:
+        yield topic
+    finally:
+        broker.delete_topic(topic)
+
+
+@pytest.fixture
+def input_topic(sparky_kafka):
+    yield from _topic(sparky_kafka, "payments-in")
+
+
+@pytest.fixture
+def alerts(sparky_kafka):
+    yield from _topic(sparky_kafka, "fraud-alerts")

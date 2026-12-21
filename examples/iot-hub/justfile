@@ -1,6 +1,4 @@
-# iot-hub tasks. Tests run on Sparky's in-memory Kafka (no Docker; the plain set's "Before Sparky"
-# lines switch to Kafka in testcontainers). Sparky comes from the repository's
-# sources (../..); SPARKY=published uses the artifact in ~/.m2.
+# iot-hub tests require Docker for apache/kafka-native:4.0.0.
 
 # sbt is often installed in ~/.local/bin, which non-interactive shells may not have on PATH
 export PATH := env("HOME") / ".local/bin" + ":" + env("PATH")
@@ -16,7 +14,7 @@ default:
 test:
     sbt test </dev/null
 
-# the plain set (package plain) on SparkyIotHubSuite (Sparky profile, in-memory Kafka)
+# the plain set (package plain) on SparkyIotHubSuite (Sparky profile, Docker Kafka)
 test-plain:
     sbt testPlain </dev/null
 

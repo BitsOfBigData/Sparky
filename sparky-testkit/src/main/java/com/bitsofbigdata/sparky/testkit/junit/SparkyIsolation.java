@@ -16,9 +16,10 @@ import com.bitsofbigdata.sparky.internal.JavaCompat;
  * Optional JUnit 5/6 extension and helpers to isolate tests sharing a SparkSession (see
  * {@code Isolation.Snapshot}). Works with {@code @ExtendWith(SparkyIsolation.class)} for sequential
  * tests or {@code @RegisterExtension static final SparkyIsolation isolation = SparkyIsolation.parallel();}
- * for concurrent tests. For full injection ({@code SparkSession}, {@code KafkaBroker}, {@code TestPaths}),
+ * for concurrent tests. For full injection ({@code SparkSession}, {@code ScopedKafka}, {@code TestPaths}),
  * use {@link SparkyTest}.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class SparkyIsolation implements BeforeEachCallback, AfterEachCallback {
 
     private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(SparkyIsolation.class);

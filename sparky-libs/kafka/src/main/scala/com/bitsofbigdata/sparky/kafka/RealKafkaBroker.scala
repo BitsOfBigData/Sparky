@@ -17,7 +17,7 @@ import org.apache.kafka.clients.consumer.{Consumer, ConsumerConfig, ConsumerReco
 import org.apache.kafka.clients.producer.{KafkaProducer, Producer, ProducerConfig, ProducerRecord, RecordMetadata}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.{TopicExistsException, UnknownTopicOrPartitionException}
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer, Deserializer, Serializer, StringDeserializer, StringSerializer}
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer, Deserializer, Serializer, StringDeserializer}
 
 /**
  * [[KafkaBroker]] backed by a real Kafka broker (e.g. a Testcontainers Docker container or an
@@ -133,7 +133,7 @@ private[kafka] final class RealKafkaBroker(
       try future.get(30, TimeUnit.SECONDS)
       catch {
         case e: ExecutionException if e.getCause.isInstanceOf[TopicExistsException] =>
-          // Match InMemoryBroker: idempotent when partition count matches, else rethrow.
+          // Idempotent when partition count matches, else rethrow.
           val desc = internalAdmin.describeTopics(ju.Collections.singletonList(name)).allTopicNames().get(10, TimeUnit.SECONDS).get(name)
           if (desc.partitions().size() != wantedPartitions(name)) throw e.getCause
         case e: ExecutionException => throw e.getCause
@@ -224,6 +224,13 @@ private[kafka] final class RealKafkaBroker(
     m
   }
 
+  private def asConfigs(p: ju.Properties): ju.Map[String, AnyRef] = {
+    val result = new ju.HashMap[String, AnyRef]()
+    p.stringPropertyNames().forEach(k => result.put(k, p.getProperty(k)))
+    p.forEach((k, v) => result.put(k.toString, v))
+    result
+  }
+
   override def createProducer(): Producer[Array[Byte], Array[Byte]] =
     createProducer(new ByteArraySerializer, new ByteArraySerializer)
 
@@ -247,7 +254,7 @@ private[kafka] final class RealKafkaBroker(
   }
 
   override def createProducer[K, V](properties: ju.Properties): Producer[K, V] =
-    createProducer[K, V](Configs.of(properties))
+    createProducer[K, V](asConfigs(properties))
 
   override def createConsumer(): Consumer[Array[Byte], Array[Byte]] = {
     checkOpen()
@@ -278,7 +285,7 @@ private[kafka] final class RealKafkaBroker(
   }
 
   override def createConsumer[K, V](properties: ju.Properties): Consumer[K, V] =
-    createConsumer[K, V](Configs.of(properties))
+    createConsumer[K, V](asConfigs(properties))
 
   override def createAdmin(): Admin = {
     checkOpen()
@@ -291,7 +298,7 @@ private[kafka] final class RealKafkaBroker(
   }
 
   override def createAdmin(properties: ju.Properties): Admin =
-    createAdmin(Configs.of(properties))
+    createAdmin(asConfigs(properties))
 
   // ---------------------------------------------------------------- sending (single, pipelined, tx)
 
@@ -447,18 +454,6 @@ private[kafka] final class RealKafkaBroker(
     checkOpen()
     val res = internalAdmin.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata().get(15, TimeUnit.SECONDS)
     new ju.HashMap[TopicPartition, OffsetAndMetadata](res)
-  }
-
-  override def reset(): Unit = {
-    checkOpen()
-    val existing = topics()
-    if (!existing.isEmpty) {
-      try internalAdmin.deleteTopics(existing).all().get(15, TimeUnit.SECONDS)
-      catch {
-        case e: ExecutionException if e.getCause.isInstanceOf[UnknownTopicOrPartitionException] => ()
-        case e: ExecutionException => throw e.getCause
-      }
-    }
   }
 
   override def close(): Unit = if (!closed) {

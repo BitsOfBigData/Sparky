@@ -1,6 +1,5 @@
 package com.bitsofbigdata.sparky.testkit
 
-import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 import com.bitsofbigdata.sparky.testkit.SparkyTestkit._
 import org.apache.spark.sql.Row
@@ -8,15 +7,10 @@ import org.scalatest.funsuite.AnyFunSuite
 
 class TestkitUpgradeSpec extends AnyFunSuite {
 
-  test("withSparkyTest provides isolated session, scoped paths and auto-closing Kafka broker") {
-    var brokerAddress = ""
+  test("withSparkyTest provides isolated session, scoped paths") {
     withSparkyTest(prefix = "orders") { ctx =>
       val table = ctx.newPath("delta")
       assert(table.contains("orders-delta"))
-
-      brokerAddress = ctx.kafka.bootstrapServers
-      ctx.kafka.send("in", "k1", "v1")
-      assert(ctx.kafka.readStrings("in").asScala.toSeq == Seq("v1"))
 
       val df = ctx.spark.sql("SELECT * FROM VALUES (1, 'a'), (2, 'b') AS t(id, v)")
       writeDelta(df, table)
@@ -24,8 +18,6 @@ class TestkitUpgradeSpec extends AnyFunSuite {
       assertCount(readDelta(ctx.spark, table), 3)
       assertEmpty(readDelta(ctx.spark, table).where("id > 99"))
     }
-    // Broker created via ctx.kafka must have been closed when withSparkyTest exited.
-    intercept[Exception](com.bitsofbigdata.sparky.SparkyExtensions.InMemoryKafka.broker(brokerAddress))
   }
 
   test("DataFrameDiff normalizes Java List/Map and shows runtime types on numeric mismatch") {

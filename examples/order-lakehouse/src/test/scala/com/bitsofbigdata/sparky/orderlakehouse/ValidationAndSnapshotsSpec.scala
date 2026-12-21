@@ -13,7 +13,7 @@ class ValidationAndSnapshotsSpec extends OrderLakehouseSuite {
       lh.runBatch()
 
       assertRowsEqual(lh.orders().select("order_id"), Row("o_ok"))
-      assertRowsEqual(lh.deadLetter().select("source_topic", "reason"), Row("orders", "unknown_customer"))
+      assertRowsEqual(lh.deadLetter().select("source_topic", "reason"), Row(lh.cfg.ordersTopic, "unknown_customer"))
     }
   }
 
@@ -36,8 +36,8 @@ class ValidationAndSnapshotsSpec extends OrderLakehouseSuite {
 
       assertRowsEqual(
         lh.deadLetter().select("source_topic", "reason"),
-        Row("customers", "invalid_customer_payload"),
-        Row("orders", "malformed_order_payload"))
+        Row(lh.cfg.customersTopic, "invalid_customer_payload"),
+        Row(lh.cfg.ordersTopic, "malformed_order_payload"))
     }
   }
 

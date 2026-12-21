@@ -2,7 +2,7 @@
 
 `iot-analytics` is a stateful Spark Structured Streaming job that reads meter readings from Kafka (`readings`), maintains running per-meter statistics in Spark's state store via `flatMapGroupsWithState` (count, minimum and maximum with their timestamps, first and last reading), and emits updated statistics in `update` mode to Kafka (`meter-stats`).
 
-It demonstrates Spark's own `format("kafka")` source and sink running on Sparky's in-memory Kafka stub with Spark's stateful streaming engine and checkpoint recovery intact. Because every test gets its own isolated Kafka stub and checkpoint, all three suites run in parallel with no Docker container.
+Spark reads and writes real Kafka topics. Each concurrent query has a separate checkpoint.
 
 ## Pipeline
 
@@ -51,7 +51,7 @@ legend: [shuffle] stage boundary · -- note
 |---|---:|---|
 | `StatsSpec` | 3 | `min`, `max`, `count`, `firstReadingAt`/`lastReadingAt` per meter; checkpoint state survives query restart and emits only changed meters in update mode; equal-value ties pick the earlier timestamp regardless of arrival order |
 | `InputSpec` | 2 | Malformed JSON and records missing `meterNumber`, `readingTimestamp`, or `value` are dropped; a 7-reading backlog with `maxOffsetsPerTrigger=3` runs 3 micro-batches `[3, 3, 1]` with identical final stats |
-| `ConcurrencySpec` | 1 | 4 streaming queries launched concurrently (`Future.traverse`), each on its own in-memory Kafka stub, verifying complete isolation |
+| `ConcurrencySpec` | 1 | 4 streaming queries launched concurrently (`Future.traverse`), each with its own topic pair, verifying complete isolation |
 
 ## Adopting Sparky
 
@@ -83,41 +83,18 @@ SparkySession.builder()
   .getOrCreate()
 ```
 
-`TestSpark.session` explicitly keeps `.config("spark.sql.shuffle.partitions", "2")` from the original suite. Because user `.config(...)` values win over profile defaults, `planRewrites` logs a warning and leaves the 2-partition stateful shuffle untouched; the time saved comes from `singleNodeConfig`'s settings and from replacing Docker Kafka with the in-memory stub.
+`TestSpark.session` explicitly keeps `.config("spark.sql.shuffle.partitions", "2")` from the original suite. Because user `.config(...)` values win over profile defaults, `planRewrites` logs a warning and leaves the 2-partition stateful shuffle untouched.
 
-### 2. The Kafka address (optional, removes Docker)
+### 2. Kafka in Docker
 
-Replace the shared Testcontainers broker with a per-test in-memory broker and seed messages via `broker.send(...)` (no raw `KafkaProducer` or `KafkaConsumer` clients are created in tests).
-
-*File: `examples/iot-analytics/src/test/scala/com/bitsofbigdata/sparky/iotanalytics/AnalyticsSuite.scala`*
-
-Before:
-
-```scala
-bootstrapServers = KafkaTestCluster.bootstrapServers
-```
-
-After:
-
-```scala
-val broker = SparkyExtensions.InMemoryKafka.newBroker()
-bootstrapServers = broker.bootstrapServers
-```
-
-(`KafkaTestCluster.scala` stays in the test folder if you want to compare against Docker.)
-
-## Benchmark
-
-2026-11-28, 16-core Linux, JDK 21, 6 tests, suites in parallel, single run (compilation excluded). This compares plain Spark + Docker Kafka (`apache/kafka-native:4.1.1`) against `planRewrites` + in-memory Kafka stub — an infrastructure + settings comparison:
-
-| Setup | Kafka | Parallel (suites) | Tests |
-|---|---|---:|---:|
-| Plain Spark (`local[*]`) | Docker (`apache/kafka-native:4.1.1`) | 18 s | 6 passed |
-| Sparky (`planRewrites`, `shuffle.partitions=2`) | in-memory stub | 8–10 s | 6 passed |
+Tests share one native Kafka container per test process. Each test passes unique topic names to the application and uses a fresh checkpoint. Docker must be running. Pull `apache/kafka-native:4.0.0` before timing a run.
 
 ## Reproduce
 
-No Docker required. Do not run `sbt` here and in the repository root at the same time.
+By default the tests start native Kafka with Testcontainers. To use a disposable broker already running in Docker, set `SPARKY_EXAMPLE_KAFKA=localhost:9092`. Use a dedicated test broker because the examples create topics and write test records.
+
+
+Docker is required. Do not run `sbt` here and in the repository root at the same time.
 
 ```bash
 cd examples/iot-analytics

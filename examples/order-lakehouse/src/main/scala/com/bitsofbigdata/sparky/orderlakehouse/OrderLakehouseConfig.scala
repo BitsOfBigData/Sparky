@@ -2,7 +2,7 @@ package com.bitsofbigdata.sparky.orderlakehouse
 
 /**
  * Runtime configuration for the Order Lakehouse streaming pipeline.
- * Each test instance gets its own Kafka broker, checkpoint directory, and Iceberg table prefix
+ * Each test instance gets its own Kafka topics, checkpoint directory, and Iceberg table prefix
  * (e.g. a dedicated Iceberg namespace or unique table prefix) so tests run in parallel safely.
  */
 final case class OrderLakehouseConfig(

@@ -1,5 +1,6 @@
 package com.bitsofbigdata.sparky.internal
 
+@com.bitsofbigdata.sparky.InternalApi
 object JavaCompat
   extends scala.collection.convert.AsJavaExtensions
     with scala.collection.convert.AsScalaExtensions {

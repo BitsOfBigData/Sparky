@@ -11,9 +11,9 @@ import org.slf4j.LoggerFactory
 
 /**
  * Direct Scala/Java entry point for pre-tuned real Kafka (Docker via Testcontainers, or
- * [[connect]] to an already-running broker), returning the same [[KafkaBroker]] interface as
- * `SparkyExtensions.InMemoryKafka`. Also exposed as `SparkyExtensions.dockerKafka()`.
+ * [[connect]] to an already-running broker), returning a [[KafkaBroker]]. Also exposed as `SparkyExtensions.dockerKafka()`.
  */
+@com.bitsofbigdata.sparky.Experimental
 object DockerKafka extends SparkyDockerKafka {
 
   override def container(image: KafkaImage): DockerKafkaBuilder =
@@ -26,6 +26,7 @@ object DockerKafka extends SparkyDockerKafka {
 }
 
 /** `ServiceLoader` provider for `SparkyExtensions.dockerKafka()`. */
+@com.bitsofbigdata.sparky.InternalApi
 final class DockerKafkaSupport extends SparkyDockerKafka {
   override def container(image: KafkaImage): DockerKafkaBuilder = DockerKafka.container(image)
   override def connect(bootstrapServers: String): KafkaBroker   = DockerKafka.connect(bootstrapServers)
@@ -93,7 +94,7 @@ private[kafka] final case class LaunchedKafkaContainer(bootstrapServers: String,
 
 /**
  * 3-tier Testcontainers resolution (all Testcontainers classes loaded lazily so `connect(...)`
- * and `InMemoryKafka` work with zero Testcontainers dependency):
+ * works with zero Testcontainers dependency):
  *  1. `org.testcontainers:testcontainers-kafka` (`KafkaContainer`) -> preferred;
  *  2. `org.testcontainers:testcontainers` (`GenericContainer`) -> WARN + built-in KRaft fallback;
  *  3. neither on classpath -> readable `IllegalStateException` with sbt/Gradle/Maven snippets.
@@ -128,7 +129,7 @@ private[kafka] object DockerKafkaLauncher {
       |  sbt:    "org.testcontainers" % "testcontainers-kafka" % "2.0.5" % Test
       |  Gradle: testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
       |  Maven:  <dependency><groupId>org.testcontainers</groupId><artifactId>testcontainers-kafka</artifactId><version>2.0.5</version><scope>test</scope></dependency>
-      |(or use SparkyExtensions.dockerKafka().connect(bootstrapServers) for an existing broker, or SparkyExtensions.InMemoryKafka.newBroker() without Docker)""".stripMargin
+      |(or use SparkyExtensions.dockerKafka().connect(bootstrapServers) for an existing broker)""".stripMargin
 
   private[kafka] def genericFallbackWarning: String =
     """sparky-kafka: org.testcontainers:testcontainers-kafka is not on the classpath; falling back to GenericContainer for Apache Kafka KRaft.

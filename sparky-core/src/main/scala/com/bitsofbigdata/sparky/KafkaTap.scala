@@ -14,8 +14,8 @@ import org.apache.kafka.clients.producer.{ProducerRecord, RecordMetadata}
  * buffer with low latency (`fetch.max.wait.ms=10`) and provides instant query and event-driven
  * wait methods (no `Thread.sleep`).
  *
- * Works identically on both [[SparkyExtensions.InMemoryKafka]] and [[SparkyExtensions.dockerKafka]].
  */
+@com.bitsofbigdata.sparky.Experimental
 trait KafkaTap[K, V] extends AutoCloseable {
 
   /** All buffered records received so far, in arrival order. */
@@ -72,6 +72,7 @@ trait KafkaTap[K, V] extends AutoCloseable {
 }
 
 /** Configurable builder for a [[KafkaTap]]. */
+@com.bitsofbigdata.sparky.Experimental
 trait KafkaTapBuilder[K, V] {
 
   @varargs def topics(names: String*): KafkaTapBuilder[K, V]
@@ -104,6 +105,7 @@ trait KafkaTapBuilder[K, V] {
  * Scope passed to [[KafkaBroker.inTransaction]]: records sent here are committed atomically when
  * the callback returns normally, or aborted if it throws or calls [[abort]].
  */
+@com.bitsofbigdata.sparky.Experimental
 trait KafkaTransaction {
 
   def send(record: ProducerRecord[String, String]): Future[RecordMetadata]
@@ -121,6 +123,7 @@ trait KafkaTransaction {
 }
 
 /** Configurable builder for a pre-tuned Docker Kafka container. */
+@com.bitsofbigdata.sparky.Experimental
 trait DockerKafkaBuilder {
 
   /** Mount `tmpfs` on Kafka's KRaft data directory to avoid disk fsync latency (default `true`). */
@@ -147,9 +150,9 @@ trait DockerKafkaBuilder {
 
 /**
  * Entry point behind [[SparkyExtensions.dockerKafka]]: pre-tuned real Kafka for tests (Docker via
- * Testcontainers, or [[connect]] to an already-running broker), returning the same [[KafkaBroker]]
- * interface as [[SparkyExtensions.InMemoryKafka]].
+ * Testcontainers, or [[connect]] to an already-running broker), returning a [[KafkaBroker]].
  */
+@com.bitsofbigdata.sparky.Experimental
 trait SparkyDockerKafka {
 
   /** Starts a pre-tuned Docker Kafka container with [[KafkaImage.DEFAULT]] (`apache/kafka-native:4.0.0`). */

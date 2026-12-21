@@ -1,14 +1,14 @@
-"""Sparky for PySpark: fast Apache Spark, Delta Lake, Iceberg, and in-memory Kafka in tests."""
+"""Sparky for PySpark: fast Apache Spark, Delta Lake, Iceberg, and Docker Kafka in tests."""
 
 from ._local_relation import LocalRelationStats, local_relation_stats
 from .isolation import clear_caches, isolated, stop_streams, with_conf
-from .kafka import InMemoryKafka, KafkaBroker, KafkaRecord
+from .kafka import DockerKafka, KafkaBroker, KafkaRecord
 from .session import EnvConfiguredProfile, SparkySession, env_configured
 from .stats import JobCounts, assert_single_stage, job_stats, measure_jobs
 
 __all__ = [
     "EnvConfiguredProfile",
-    "InMemoryKafka",
+    "DockerKafka",
     "JobCounts",
     "KafkaBroker",
     "KafkaRecord",

@@ -11,7 +11,7 @@ lazy val sparkyKafkaSources = ProjectRef(file("../.."), "sparkyKafka")
 ThisBuild / resolvers += Resolver.mavenLocal
 
 lazy val sparkVersion          = "4.2.0"
-lazy val sparkyVersion         = "0.1.0-SNAPSHOT"
+lazy val sparkyVersion         = "0.2.0-SNAPSHOT"
 lazy val testcontainersVersion = "2.0.5"
 
 // Spark needs these opens on JDK 17+.
@@ -29,7 +29,7 @@ lazy val sparkJavaHome: Option[File] =
     .orElse(Some(file(sys.props("user.home")) / ".local/opt/jdk21").filter(_.exists()))
 
 lazy val root = (project in file("."))
-  // Tests: sparky-kafka (in-memory Kafka for Spark's format("kafka") and for clients; brings sparky-core).
+  // Kafka test clients and connector tuning.
   .dependsOn((if (sparkyFromSources) Seq[ClasspathDep[ProjectReference]](sparkyKafkaSources % Test) else Nil): _*)
   .settings(
     name := "iot-analytics",
@@ -49,7 +49,7 @@ lazy val root = (project in file("."))
     Test / fork               := true,
     Test / javaOptions       ++= sparkJvmOptions,
     Test / javaHome           := sparkJavaHome,
-    // Suites run at the same time in the test JVM: every test has its own in-memory broker,
+    // Suites run at the same time in the test JVM: every test has its own topics,
     // topics and checkpoint, so concurrent streaming queries share nothing.
     Test / parallelExecution  := true,
     Test / testForkedParallel := true

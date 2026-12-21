@@ -13,6 +13,7 @@ import org.apache.spark.sql.execution.SparkOptimizer
  * Installs [[SparkyFastSessionStateBuilder]] on a `classic.SparkSession` (in-memory catalog only).
  * Propagates automatically to `cloneSession()` (Structured Streaming, Delta) via `newBuilder`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object SparkyFastSessionStateInstaller {
 
   def install(session: SparkSession): Unit = {

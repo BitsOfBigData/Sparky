@@ -30,10 +30,31 @@ import org.apache.spark.sql.types.StructType
 import org.apache.spark.sql.util.CaseInsensitiveStringMap
 
 /**
- * Fast defaults for Spark's `format("kafka")` against a **real** Kafka broker (non-`sparkykafka://`).
+ * Fast defaults for Spark's `format("kafka")` against a **real** Kafka broker.
  * Never overwrites any option explicitly specified by the caller (case-insensitive).
  */
 private[kafka010] object RealKafkaOptions {
+  import java.util.UUID
+  /** The `kafka.`-prefixed options without the prefix (KafkaSourceProvider.convertToSpecifiedParams). */
+  def specifiedKafkaParams(params: collection.Map[String, String]): Map[String, String] =
+    params.collect { case (k, v) if k.toLowerCase(Locale.ROOT).startsWith("kafka.") => k.drop(6) -> v }.toMap
+
+  def failOnDataLoss(params: CaseInsensitiveMap[String]): Boolean = params.getOrElse("failondataloss", "true").toBoolean
+
+  def streamingGroupId(params: CaseInsensitiveMap[String], checkpointLocation: String): String =
+    s"${params.getOrElse("groupidprefix", "spark-kafka-source")}-${UUID.randomUUID}-${checkpointLocation.hashCode}"
+
+  import KafkaSourceProvider._
+
+  def batchRange(params: CaseInsensitiveMap[String]): (KafkaOffsetRangeLimit, KafkaOffsetRangeLimit) = {
+    val starting = getKafkaOffsetRangeLimit(params, STARTING_TIMESTAMP_OPTION_KEY,
+      STARTING_OFFSETS_BY_TIMESTAMP_OPTION_KEY, STARTING_OFFSETS_OPTION_KEY, EarliestOffsetRangeLimit)
+    val ending = getKafkaOffsetRangeLimit(params, ENDING_TIMESTAMP_OPTION_KEY,
+      ENDING_OFFSETS_BY_TIMESTAMP_OPTION_KEY, ENDING_OFFSETS_OPTION_KEY, LatestOffsetRangeLimit)
+    KafkaSparkCompat.checkOffsetLimitValidity(starting, ending)
+    (starting, ending)
+  }
+
 
   /** Semantics-preserving read defaults (cut 500 ms fetch wait and 1000 ms metadata retry stalls). */
   val FastReadDefaults: Seq[(String, String)] = Seq(
@@ -454,22 +475,22 @@ private[kafka010] final class PooledRealKafkaScan(options: CaseInsensitiveString
   override def description(): String = "Kafka (sparky pooled)"
 
   override def toMicroBatchStream(checkpointLocation: String): MicroBatchStream = {
-    val groupId = InMemoryKafkaOptions.streamingGroupId(params, checkpointLocation)
-    val specified = InMemoryKafkaOptions.specifiedKafkaParams(params)
+    val groupId = RealKafkaOptions.streamingGroupId(params, checkpointLocation)
+    val specified = RealKafkaOptions.specifiedKafkaParams(params)
     val startingOffsets = getKafkaOffsetRangeLimit(params, STARTING_TIMESTAMP_OPTION_KEY,
       STARTING_OFFSETS_BY_TIMESTAMP_OPTION_KEY, STARTING_OFFSETS_OPTION_KEY, LatestOffsetRangeLimit)
     val offsetReader = KafkaOffsetReader.build(PooledRealKafkaStrategies.strategy(params),
       kafkaParamsForDriver(specified), params, driverGroupIdPrefix = s"$groupId-driver")
     new KafkaMicroBatchStream(offsetReader, kafkaParamsForExecutors(specified, groupId), options,
-      checkpointLocation, startingOffsets, InMemoryKafkaOptions.failOnDataLoss(params)) {
+      checkpointLocation, startingOffsets, RealKafkaOptions.failOnDataLoss(params)) {
       override def createReaderFactory(): PartitionReaderFactory = PooledRealReaderFactory
     }
   }
 
   override def toBatch: Batch = {
-    val (starting, ending) = InMemoryKafkaScan.batchRange(params)
-    new KafkaBatch(PooledRealKafkaStrategies.strategy(params), params, InMemoryKafkaOptions.specifiedKafkaParams(params),
-      InMemoryKafkaOptions.failOnDataLoss(params), starting, ending, includeHeaders) {
+    val (starting, ending) = RealKafkaOptions.batchRange(params)
+    new KafkaBatch(PooledRealKafkaStrategies.strategy(params), params, RealKafkaOptions.specifiedKafkaParams(params),
+      RealKafkaOptions.failOnDataLoss(params), starting, ending, includeHeaders) {
       override def createReaderFactory(): PartitionReaderFactory = PooledRealReaderFactory
     }
   }
@@ -496,7 +517,7 @@ private[kafka010] final class PooledRealKafkaRelation(
   override def schema: StructType = KafkaRecordToRowConverter.kafkaSchema(includeHeaders)
 
   override def buildScan(): RDD[Row] = {
-    val specified = InMemoryKafkaOptions.specifiedKafkaParams(sourceOptions)
+    val specified = RealKafkaOptions.specifiedKafkaParams(sourceOptions)
     val groupId = KafkaSourceProvider.batchUniqueGroupId(sourceOptions)
     val offsetReader = KafkaOffsetReader.build(PooledRealKafkaStrategies.strategy(sourceOptions),
       KafkaSourceProvider.kafkaParamsForDriver(specified), sourceOptions, driverGroupIdPrefix = s"$groupId-driver")
@@ -534,7 +555,6 @@ private[kafka010] object RealKafkaRelation {
    */
   def rewrite(relation: KafkaRelation, conf: SQLConf): Option[BaseRelation] = {
     val options = field[CaseInsensitiveMap[String]](relation, "sourceOptions")
-    if (InMemoryKafkaOptions.inMemory(options)) return None
 
     val tunedOpt = RealKafkaOptions.tuneReadOptions(options.originalMap, conf)
     val pooled = RealKafkaOptions.pooledClientsEnabled(conf)
@@ -551,7 +571,7 @@ private[kafka010] object RealKafkaRelation {
         relation.sqlContext, effectiveOptions, failOnDataLoss, includeHeaders, startingOffsets, endingOffsets))
     } else {
       val strategy = field[ConsumerStrategy](relation, "strategy")
-      val specified = InMemoryKafkaOptions.specifiedKafkaParams(effectiveOptions)
+      val specified = RealKafkaOptions.specifiedKafkaParams(effectiveOptions)
       Some(new KafkaRelation(
         relation.sqlContext, strategy, effectiveOptions, specified, failOnDataLoss, includeHeaders, startingOffsets, endingOffsets))
     }

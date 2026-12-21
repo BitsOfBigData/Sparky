@@ -8,6 +8,7 @@ import org.apache.spark.sql.iceberg.sparky.{DriverIcebergScanRule, InMemoryIcebe
  * `spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions,com.bitsofbigdata.sparky.iceberg.SparkyIcebergExtensions`).
  * Rules are inert unless switched on by [[IcebergConfGroups]] settings.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class SparkyIcebergExtensions extends (SparkSessionExtensions => Unit) {
   override def apply(extensions: SparkSessionExtensions): Unit = {
     // DML rule runs first so it captures untouched ReplaceData / AppendData / OverwriteByExpression

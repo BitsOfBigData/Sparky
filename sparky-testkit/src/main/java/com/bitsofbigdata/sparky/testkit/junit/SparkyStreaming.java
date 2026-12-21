@@ -15,6 +15,7 @@ import org.apache.spark.sql.streaming.Trigger;
  * Structured Streaming helpers for Java tests (no Delta dependency required), matching Scala's
  * {@code StreamingTesting}.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class SparkyStreaming {
 
     private SparkyStreaming() {

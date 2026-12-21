@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sparky-pyspark"
 version = "0.1.0.dev0"
-description = "Fast Apache Spark, Delta Lake, Apache Iceberg, and in-memory Kafka for PySpark tests."
+description = "Fast Apache Spark, Delta Lake, Apache Iceberg, and Docker Kafka for PySpark tests."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "FSL-1.1-ALv2"

@@ -23,6 +23,7 @@ import org.apache.spark.sql.types.LongType
  * with at least one row matching the condition are rewritten (matching rows updated, the others
  * copied), as Delta does without deletion vectors. Unsupported tables use Delta's command.
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryUpdateCommand(
     tahoeFileIndex: TahoeFileIndex,
     catalogTable: Option[CatalogTable],

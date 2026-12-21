@@ -15,6 +15,7 @@ import org.apache.spark.rdd.{InputFileBlockHolder, RDD}
 import org.apache.spark.util.Utils
 
 /** Posted on the listener bus for every job Sparky ran inline (no SparkListenerJobStart/End for them). */
+@com.bitsofbigdata.sparky.InternalApi
 case class InlineJob(jobId: Int, stageId: Int, numTasks: Int, durationNs: Long, description: String,
     failed: Boolean, properties: java.util.Properties = null) extends SparkListenerEvent
 
@@ -29,6 +30,7 @@ case class InlineJob(jobId: Int, stageId: Int, numTasks: Int, durationNs: Long, 
  * Only jobs without shuffle dependencies in their lineage qualify (a shuffle needs map stages,
  * which only the DAGScheduler runs) and no barrier RDDs.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object InlineJobRunner {
 
   // Above anything TaskSchedulerImpl hands out in a test JVM; fits in an Int for APIs that narrow it.

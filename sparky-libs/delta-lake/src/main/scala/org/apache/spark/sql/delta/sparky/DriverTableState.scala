@@ -18,6 +18,7 @@ import org.apache.spark.sql.delta.util.FileNames
  * Only log segments without a checkpoint are replayed (nano tables checkpoint rarely: see
  * `DeltaConfGroups`); [[DriverTableState.of]] returns None otherwise and callers use Delta.
  */
+@com.bitsofbigdata.sparky.InternalApi
 final case class DriverTableState(
     deltaLog: DeltaLog,
     version: Long,
@@ -35,6 +36,7 @@ final case class DriverTableState(
   override protected[delta] def sizeInBytesIfKnown: Option[Long] = Some(sizeInBytes)
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object DriverTableState {
 
   /** Identity of commit 0 + table metadata id, so a recreated table at the same path never reuses an old replay. */

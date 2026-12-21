@@ -14,6 +14,7 @@ import org.apache.spark.sql.SparkSession
  *   val result = assertSingleStage(spark)(MyJob.latestPerKey(events).collect())
  * }}}
  */
+@com.bitsofbigdata.sparky.Experimental
 object JobAssertions {
 
   /** Runs `body` and returns its result with the scheduler work it caused. */

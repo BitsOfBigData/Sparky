@@ -3,16 +3,15 @@ package plain
 
 import java.time.Instant
 
-import scala.collection.mutable.ArrayBuffer
-
 import com.fasterxml.jackson.databind.JsonNode
 import org.apache.spark.sql.{DataFrame, Row, SparkSession}
 import org.scalatest.{Args, LoneElement, ParallelTestExecution, Status}
 import org.scalatest.funsuite.AnyFunSuite
 
+trait TestHub extends HubFixture
+
 /**
- * What the specs use: the session, paths, assertions and a hub to send to and run. Implemented on
- * their own (no shared code) by [[OriginalIotHubSuite]] (written without Sparky) and
+ * What the specs use: the session, paths, assertions and a hub to send to and run. Implemented by [[OriginalIotHubSuite]] (written without Sparky) and
  * [[SparkyIotHubSuite]] (the same with Sparky); the interface only lets [[IotHubSuite]] forward.
  */
 trait IotHubTestApi {
@@ -36,42 +35,12 @@ trait IotHubTestApi {
   def ts(json: JsonNode, field: String): Instant
 }
 
-/** A hub under test: send meters and readings, run the streaming query, look at its outputs. */
-trait TestHub {
-  def config: IotHubConfig
-  def reports: ArrayBuffer[BatchReport]
-
-  /** `updatedAt` default: `at(0)`. */
-  def meter(number: String, location: String = "Gdansk", updatedAt: Instant = null, deviceId: String = null,
-      meterType: String = "electricity", ingressAt: Instant = null): Unit
-  def reading(number: String, timestamp: Instant, value: Double, unit: String = "kWh", ingressAt: Instant = null): Unit
-  def sendDevice(key: String, json: String, ingressAt: Instant = null): Unit
-  def sendReading(key: String, json: String, ingressAt: Instant = null): Unit
-
-  /** Runs the streaming query until everything sent so far is processed; returns this run's reports. */
-  def run(): Seq[BatchReport]
-  /** One run that must have produced exactly one non-empty batch. */
-  def runBatch(): BatchReport
-
-  def meters: DataFrame
-  def readings: DataFrame
-  def lastReadings: DataFrame
-  def rejected: DataFrame
-  /** Messages on the output topic, oldest first, as JSON. */
-  def published: Seq[JsonNode]
-  /** Messages on the error topic, oldest first, as JSON. */
-  def errors: Seq[JsonNode]
-  def lastReading(number: String): (Instant, Double, Int)
-  /** (readingTimestamp, value, version) rows of a meter in `readings`, ordered. */
-  def versions(number: String): Seq[(Instant, Double, Int)]
-}
-
 /**
  * The suite the specs extend. It forwards to [[OriginalIotHubSuite]] or [[SparkyIotHubSuite]],
  * chosen by the environment variable `IOT_HUB_SUITE` (`original` or `sparky`, default `sparky`):
  *
  * {{{
- *   sbt test                          # Sparky: in-memory Kafka, Sparky profile
+ *   sbt test                          # Sparky: native Docker Kafka, Sparky profile
  *   IOT_HUB_SUITE=original sbt test   # as written without Sparky: Kafka in Docker, plain Spark
  * }}}
  *
@@ -80,8 +49,8 @@ trait TestHub {
  * Tests run concurrently: `ParallelTestExecution` gives every test its own suite instance (so its
  * own implementation, Spark session and hubs), and sbt runs the tests and suites in parallel
  * (`Test / testForkedParallel`; `IOT_HUB_PARALLEL=false` runs them one at a time). Nothing is shared
- * between tests but the SparkContext: each test has its own session (`newSession()`: own SQL conf,
- * own streaming queries), its own topics (in-memory: its own broker), tables and checkpoints.
+ * between tests but the SparkContext and Kafka broker: each test has its own session (`newSession()`: own SQL conf,
+ * own streaming queries), its own topics, tables and checkpoints.
  */
 trait IotHubSuite extends AnyFunSuite with LoneElement with ParallelTestExecution with IotHubTestApi {
 

@@ -11,7 +11,7 @@ import scala.annotation.varargs
  *   SparkySession.builder().profile(SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine())).getOrCreate()
  * }}}
  *
- *  - [[stock]]: plain Spark (`local[*]`), active component wiring, and in-memory Kafka if on the classpath.
+ *  - [[stock]]: plain Spark (`local[*]`), active component wiring.
  *  - [[singleNodeConfig]]: Spark settings only, tuned for tiny data on one node (CI). Stock semantics.
  *  - [[planRewrites]]: + plan rewrite rules ([[SingleStageRule]], `fast-rule-exec`): one stage, one task per query.
  *    Same results as stock Spark (checked by the conformance suite before every release).
@@ -19,6 +19,7 @@ import scala.annotation.varargs
  *    Delta/Iceberg: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes). Assumes one
  *    writing process, reliable storage and test-sized data.
  */
+@com.bitsofbigdata.sparky.Stable
 object SparkyProfiles {
 
   val ProfileProperty = "sparky.profile"
@@ -106,6 +107,7 @@ object SparkyProfiles {
    * Bridge for Python (`sparky-pyspark`): builds a profile with an already-resolved level and
    * source description so Python's `--sparky-profile` / `SPARKY_PROFILE` resolution stays exact.
    */
+  @InternalApi
   def forResolved(
       name: String,
       components: String,

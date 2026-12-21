@@ -20,11 +20,16 @@ import org.scalatest.funsuite.AnyFunSuite
  *    against `sparky-core` + `sparky-iceberg` on every profile).
  */
 object OrderLakehouseSession {
+  lazy val kafka: KafkaBroker = {
+    val docker = SparkyExtensions.dockerKafka()
+    sys.env.get("SPARKY_EXAMPLE_KAFKA").fold(docker.start())(address => docker.connect(address))
+  }
+
 
   val icebergTuning: Boolean = !sys.props.get("orderlakehouse.icebergTuning").contains("false")
 
   lazy val profile: Profile = {
-    val base = SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine(SparkyComponents.ICEBERG))
+    val base = SparkyProfiles.envConfigured(SparkyProfiles.patchedEngine(SparkyComponents.ICEBERG, SparkyComponents.KAFKA))
     if (icebergTuning) base
     else {
       // Strip every Iceberg group except `iceberg-wiring` so standard sparky-core runs Iceberg untuned.
@@ -92,7 +97,10 @@ final class LakehouseFixture(
   def dailyRevenue(): DataFrame = { maybeRefresh(cfg.dailyRevenueTable); IcebergTesting.readIceberg(spark, cfg.dailyRevenueTable) }
   def deadLetter(): DataFrame   = { maybeRefresh(cfg.deadLetterTable); IcebergTesting.readIceberg(spark, cfg.deadLetterTable) }
 
-  override def close(): Unit = kafka.close()
+  override def close(): Unit = {
+    kafka.deleteTopic(cfg.customersTopic)
+    kafka.deleteTopic(cfg.ordersTopic)
+  }
 }
 
 trait OrderLakehouseSuite extends AnyFunSuite with ParallelTestExecution {
@@ -109,11 +117,14 @@ trait OrderLakehouseSuite extends AnyFunSuite with ParallelTestExecution {
     val id = OrderLakehouseSession.nextTablePrefix()
     val session = OrderLakehouseSession.spark.newSession()
     val snap = Isolation.snapshot(session, Isolation.Options.Parallel)
-    val kafka = SparkyExtensions.InMemoryKafka.newBroker()
-    kafka.createTopic("customers")
-    kafka.createTopic("orders")
+    val kafka = OrderLakehouseSession.kafka
+    val customers = id + "customers"
+    val orders = id + "orders"
+    kafka.createTopics(customers, orders)
     val cfg = OrderLakehouseConfig(
       bootstrapServers = kafka.bootstrapServers,
+      customersTopic = customers,
+      ordersTopic = orders,
       checkpointLocation = TestPaths.newPath(s"chk-$id"),
       tablePrefix = id,
       queryName = s"order-lakehouse-$id"

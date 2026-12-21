@@ -31,10 +31,13 @@ import org.apache.spark.unsafe.types.UTF8String
  * Tables with delete files (merge-on-read), non-Parquet files (Avro/ORC), metadata tables, or
  * total size above `maxBytes` return `None` and fall back to Iceberg's native reader.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object DriverIcebergState extends Logging {
 
+  @com.bitsofbigdata.sparky.InternalApi
   final case class SnapshotKey(tableUuid: UUID, snapshotId: Long, schemaId: Int)
 
+  @com.bitsofbigdata.sparky.InternalApi
   final case class SnapshotData(
       schema: Schema,
       sparkType: StructType,

@@ -15,6 +15,7 @@ import org.apache.spark.sql.types.StructType
  *   assert(icebergOperations(spark, table) == Seq("append", "overwrite"))
  * }}}
  */
+@com.bitsofbigdata.sparky.Experimental
 object IcebergTesting {
 
   /** Creates a new Iceberg table `table` (default: a fresh table name) from `df` and returns the name. */

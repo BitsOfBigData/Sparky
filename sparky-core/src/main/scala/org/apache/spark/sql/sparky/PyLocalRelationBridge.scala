@@ -18,6 +18,7 @@ import org.apache.spark.sql.types.{DataType, StructType}
  * Placed in `org.apache.spark.sql.sparky` for `private[spark]` / `private[sql]` access to
  * [[SerDeUtil]] and `Dataset.ofRows`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object PyLocalRelationBridge {
 
   private lazy val initialized: Unit = {

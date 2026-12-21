@@ -11,7 +11,7 @@ from typing import Iterator, Optional
 
 import pytest
 
-from .kafka import InMemoryKafka, KafkaBroker
+from .kafka import DockerKafka, KafkaBroker
 from .session import PROFILE_ENV_VAR, PYTEST_CLI_PROFILE_ENV_VAR, normalize_profile
 
 
@@ -44,11 +44,13 @@ def sparky_profile(request: pytest.FixtureRequest) -> str:
     return normalize_profile(env) if env else "planRewrites"
 
 
-@pytest.fixture
-def sparky_kafka(spark) -> Iterator[KafkaBroker]:
-    """Isolated per-test in-memory Kafka broker; requires a `spark` fixture in scope."""
-    broker = InMemoryKafka.new_broker(spark)
-    try:
+@pytest.fixture(scope="session")
+def _sparky_broker(spark) -> Iterator[KafkaBroker]:
+    with DockerKafka.start(spark) as broker:
         yield broker
-    finally:
-        broker.close()
+
+
+@pytest.fixture
+def sparky_kafka(_sparky_broker: KafkaBroker) -> KafkaBroker:
+    """One native Docker broker per pytest worker. Use distinct physical topic names."""
+    return _sparky_broker

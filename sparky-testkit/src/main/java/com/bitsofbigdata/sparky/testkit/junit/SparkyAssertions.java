@@ -24,6 +24,7 @@ import com.bitsofbigdata.sparky.internal.JavaCompat;
  * order-independent). Job assertions hold from profile {@code planRewrites} on and are skipped
  * on {@code singleNodeConfig} and stock, so the same test runs on every profile.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class SparkyAssertions {
 
     private SparkyAssertions() {

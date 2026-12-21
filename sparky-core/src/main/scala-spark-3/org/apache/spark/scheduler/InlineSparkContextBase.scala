@@ -5,6 +5,7 @@ import org.apache.spark.{SparkConf, SparkContext}
 /**
  * Base of `InlineSparkContext` for Spark 3.5 (1-arg cancelJobGroup / cancelJobsWithTag).
  */
+@com.bitsofbigdata.sparky.InternalApi
 abstract class InlineSparkContextBase(config: SparkConf) extends SparkContext(config) {
 
   /** Whether jobs started from the current thread run inline. */

@@ -26,15 +26,18 @@ import org.apache.spark.sql.internal.SQLConf
  *   Isolation.clearCaches(spark)
  * }}}
  */
+@com.bitsofbigdata.sparky.Experimental
 object Isolation {
 
   /** What [[Snapshot.restore]] does; each step can be switched off. */
+  @com.bitsofbigdata.sparky.Experimental
   final case class Options(
       restoreConf: Boolean = true,
       dropCatalogObjects: Boolean = true,
       stopStreams: Boolean = true,
       clearCaches: Boolean = true)
 
+  @com.bitsofbigdata.sparky.Experimental
   object Options {
     /** Default full cleanup for sequential tests sharing one session. */
     val Default: Options = Options()
@@ -58,6 +61,7 @@ object Isolation {
    * (static and SparkContext settings cannot change) and clears Spark's and Delta's caches. Every
    * step runs; the first failure is rethrown at the end.
    */
+  @com.bitsofbigdata.sparky.Experimental
   final class Snapshot private[Isolation] (spark: SparkSession, options: Options) {
     private val conf = spark.conf.getAll
     private val catalog = if (options.dropCatalogObjects) CatalogState.of(spark) else CatalogState.empty

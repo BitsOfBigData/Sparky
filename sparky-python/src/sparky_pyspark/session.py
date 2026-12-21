@@ -243,10 +243,10 @@ class SparkySession:
                 self._components.append("ICEBERG")
             return self
 
-        def with_kafka(self) -> "SparkySession.Builder":
+        def with_kafka(self, *, docker: bool = True) -> "SparkySession.Builder":
             """Attach `spark-sql-kafka-0-10` so Spark `format('kafka')` works with `sparky_kafka`."""
             self._options["spark.jars.packages"] = _merge_csv(
-                self._options.get("spark.jars.packages"), [kafka_maven_coordinate()]
+                self._options.get("spark.jars.packages"), [kafka_maven_coordinate()] + (["org.testcontainers:testcontainers-kafka:2.0.5"] if docker else [])
             )
             return self
 

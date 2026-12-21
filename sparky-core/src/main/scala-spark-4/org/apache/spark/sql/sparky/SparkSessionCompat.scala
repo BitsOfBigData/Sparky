@@ -10,6 +10,7 @@ import org.apache.spark.sql.classic.ClassicConversions.castToImpl
 import org.apache.spark.sql.internal.SQLConf
 import org.apache.spark.sql.types.{StringType, StructType}
 
+@com.bitsofbigdata.sparky.InternalApi
 object SparkSessionCompat {
   type ClassicSession = ClassicSparkSession
 

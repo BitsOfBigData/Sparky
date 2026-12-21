@@ -1,8 +1,7 @@
 package org.apache.spark.sql.kafka010.sparky
 
-import java.nio.file.Files
 
-import com.bitsofbigdata.sparky.{ComponentSupport, SparkyComponents, SparkyExtensions, SparkyProfiles, SparkySession}
+import com.bitsofbigdata.sparky.{ComponentSupport, SparkyComponents, SparkyProfiles, SparkySession}
 import com.bitsofbigdata.sparky.kafka.KafkaConfGroups
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.catalyst.streaming.StreamingRelationV2
@@ -13,7 +12,7 @@ import org.scalatest.funsuite.AnyFunSuite
 
 /**
  * Tests for `SparkyComponents.KAFKA` real-broker tuning (`KafkaConfGroups`, `RealKafkaOptions`,
- * `InMemoryKafkaRule` real-broker branches, and `AUTO_DETECT` of `KAFKA`).
+ * `RealKafkaRule` real-broker branches, and `AUTO_DETECT` of `KAFKA`).
  */
 class RealKafkaTuningSpec extends AnyFunSuite {
 
@@ -85,7 +84,7 @@ class RealKafkaTuningSpec extends AnyFunSuite {
     assert(!tunedIdem.contains("kafka.acks"))
   }
 
-  test("InMemoryKafkaRule tunes real-broker streaming reads without affecting sparkykafka:// or inert sessions") {
+  test("RealKafkaRule tunes real-broker streaming reads without affecting inert sessions") {
     val realDf = spark.readStream
       .format("kafka")
       .option("kafka.bootstrap.servers", "localhost:19092")
@@ -101,7 +100,7 @@ class RealKafkaTuningSpec extends AnyFunSuite {
     // planRewrites keeps stock KafkaTable (not pooled)
     assert(rel.table.isInstanceOf[KafkaSourceProvider#KafkaTable])
 
-    // Switching on pooledClients wraps the table in InMemoryKafkaTable producing PooledRealKafkaScan
+    // Switching on pooledClients wraps the table in RealKafkaTable producing PooledRealKafkaScan
     spark.conf.set(KafkaConfGroups.PooledClientsEnabled, "true")
     try {
       val pooledDf = spark.readStream
@@ -110,8 +109,8 @@ class RealKafkaTuningSpec extends AnyFunSuite {
         .option("subscribe", "devices")
         .load()
       val pooledRel = pooledDf.queryExecution.analyzed.collectFirst { case r: StreamingRelationV2 => r }.get
-      assert(pooledRel.table.isInstanceOf[InMemoryKafkaTable])
-      val scan = pooledRel.table.asInstanceOf[InMemoryKafkaTable]
+      assert(pooledRel.table.isInstanceOf[RealKafkaTable])
+      val scan = pooledRel.table.asInstanceOf[RealKafkaTable]
         .newScanBuilder(pooledRel.extraOptions)
         .build()
       assert(scan.isInstanceOf[PooledRealKafkaScan])
@@ -136,38 +135,10 @@ class RealKafkaTuningSpec extends AnyFunSuite {
       spark.conf.set(KafkaConfGroups.FastOptionsEnabled, "true")
     }
 
-    // In-memory sparkykafka:// still works identically alongside real-Kafka tuning
-    val broker = SparkyExtensions.InMemoryKafka.newBroker()
-    try {
-      broker.send("readings", "k1", "v1")
-      val cp = Files.createTempDirectory("real-kafka-tuning-cp-").toString
-      val s = spark
-      import s.implicits._
-      val out = scala.collection.mutable.ArrayBuffer.empty[String]
-      val q = spark.readStream
-        .format("kafka")
-        .option("kafka.bootstrap.servers", broker.bootstrapServers)
-        .option("subscribe", "readings")
-        .option("startingOffsets", "earliest")
-        .load()
-        .selectExpr("CAST(value AS STRING)")
-        .as[String]
-        .writeStream
-        .option("checkpointLocation", cp)
-        .trigger(org.apache.spark.sql.streaming.Trigger.AvailableNow())
-        .foreachBatch { (ds: org.apache.spark.sql.Dataset[String], _: Long) =>
-          out ++= ds.collect()
-          ()
-        }
-        .start()
-      q.awaitTermination()
-      assert(out.toSeq == Seq("v1"))
-    } finally {
-      broker.close()
-    }
+
   }
 
-  test("InMemoryKafkaRule tunes V1 batch writes (SaveIntoDataSourceCommand) for real brokers") {
+  test("RealKafkaRule tunes V1 batch writes (SaveIntoDataSourceCommand) for real brokers") {
     val s = spark
     import s.implicits._
     val plan = SaveIntoDataSourceCommand(
@@ -178,7 +149,7 @@ class RealKafkaTuningSpec extends AnyFunSuite {
 
     spark.conf.set(KafkaConfGroups.LeanProducerEnabled, "true")
     try {
-      val rewritten = InMemoryKafkaRule(plan).asInstanceOf[SaveIntoDataSourceCommand]
+      val rewritten = RealKafkaRule(plan).asInstanceOf[SaveIntoDataSourceCommand]
       assert(rewritten.dataSource.isInstanceOf[KafkaSourceProvider])
       assert(rewritten.options("kafka.linger.ms") == "0")
       assert(rewritten.options("kafka.acks") == "1")

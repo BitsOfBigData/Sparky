@@ -5,6 +5,7 @@ package com.bitsofbigdata.sparky;
  * Every component lives in its own module (see {@link #artifact()}), found through
  * {@code ServiceLoader} ({@code com.bitsofbigdata.sparky.ComponentSupport}).
  */
+@com.bitsofbigdata.sparky.Stable
 public enum SparkyComponents {
     /** Delta Lake: extension + catalog, commit/snapshot tuning, driver-side state and in-memory DML on {@code patchedEngine}. */
     DELTA_LAKE("sparky-delta-lake"),

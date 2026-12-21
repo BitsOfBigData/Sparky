@@ -12,6 +12,7 @@ import org.apache.spark.sql.delta.files.TahoeFileIndexWithSnapshotDescriptor
  * (interpreted predicates over the typed partition values); data filters are left to the scan.
  * No data skipping: unit-test tables have a handful of files.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class DriverStateFileIndex(
     spark: SparkSession,
     path: Path,

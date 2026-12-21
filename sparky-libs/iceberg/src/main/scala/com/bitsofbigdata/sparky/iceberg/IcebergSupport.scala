@@ -5,6 +5,7 @@ import scala.util.control.NonFatal
 import com.bitsofbigdata.sparky.{ComponentSupport, ConfGroup, ProfileLevel, SparkyComponents}
 
 /** [[SparkyComponents.ICEBERG]]: registered through ServiceLoader. */
+@com.bitsofbigdata.sparky.InternalApi
 class IcebergSupport extends ComponentSupport {
 
   override def component: SparkyComponents = SparkyComponents.ICEBERG

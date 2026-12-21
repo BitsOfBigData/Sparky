@@ -28,6 +28,7 @@ import org.apache.spark.sql.SparkSession
  * fails instead of silently getting a different session (for settings of a single test use
  * `Isolation.withConf`).
  */
+@com.bitsofbigdata.sparky.Experimental
 object SparkyTestSession {
 
   val ProfileProperty    = SparkyProfiles.ProfileProperty
@@ -85,7 +86,15 @@ object SparkyTestSession {
   @volatile private var activeState: Option[Profile] = None
   private var createdConf: Map[String, String] = Map.empty
 
-  /** The profile of the JVM's session. Valid once the session exists. */
+  private[testkit] def stopOwned(root: SparkSession): Unit = synchronized {
+    try root.stop()
+    finally if (session eq root) {
+      session = null
+      activeState = None
+      createdConf = Map.empty
+    }
+  }
+
   def profile: Option[Profile] = activeState
 
   /** Java-friendly [[profile]]. */

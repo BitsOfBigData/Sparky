@@ -17,6 +17,7 @@ import org.apache.spark.sql.types.{ArrayType, DataType, MapType, StructType}
  *   assertRows(MyJob.dedup(input))(Row(1), Row(2))
  * }}}
  */
+@com.bitsofbigdata.sparky.Experimental
 object DataFrameAssertions {
 
   /** Same schema (names and types; nullability only if `checkNullability`) and same rows. */
@@ -52,6 +53,7 @@ object DataFrameAssertions {
  * The comparisons behind [[DataFrameAssertions]] and the JUnit `SparkyAssertions`: each returns
  * the failure message, or `None` when the two sides are equal.
  */
+@com.bitsofbigdata.sparky.Experimental
 object DataFrameDiff {
 
   def dataFrames(actual: DataFrame, expected: DataFrame, ignoreOrder: Boolean, checkNullability: Boolean): Option[String] =

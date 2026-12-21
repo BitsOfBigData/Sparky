@@ -44,6 +44,7 @@ private[sparky] object InMemoryRewrite {
   }
 
   /** Target rows (target columns only) with the file each comes from (as [[fileKey]]). */
+  @com.bitsofbigdata.sparky.InternalApi
   final case class Scan(rows: Array[InternalRow], files: Array[String], index: DriverStateFileIndex) {
     /** The table's files whose key is in `keys`, verifying every touched key resolves to an AddFile. */
     def filesFor(keys: Set[String]): Seq[AddFile] = {

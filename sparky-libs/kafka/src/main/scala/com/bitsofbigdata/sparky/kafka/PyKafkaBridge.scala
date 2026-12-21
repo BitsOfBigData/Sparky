@@ -3,23 +3,24 @@ package com.bitsofbigdata.sparky.kafka
 import com.bitsofbigdata.sparky.internal.JavaCompat._
 
 /**
- * Py4J-friendly facade for in-memory Kafka brokers (`sparky-pyspark`).
+ * Py4J-friendly facade for real Kafka brokers (`sparky-pyspark`).
  *
  * Keeps all public method signatures free of `org.apache.kafka.*` types and avoids extending
  * `com.bitsofbigdata.sparky.KafkaBroker` (which lives in `sparky-core` on the AppClassLoader),
  * so Py4J reflection works cleanly when `spark-sql-kafka-0-10` / `kafka-clients` are loaded on
  * Spark's child `MutableURLClassLoader` via `spark.jars.packages`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object PyKafkaBridge {
 
-  def newBroker(): PyBrokerHandle =
-    new PyBrokerHandle(Brokers.newBroker(BrokerSettings.Default))
+  def start(): PyBrokerHandle = new PyBrokerHandle(DockerKafka.start())
 
-  def newBroker(configs: java.util.Map[String, String]): PyBrokerHandle =
-    new PyBrokerHandle(Brokers.newBroker(BrokerSettings.parse(configs.asScala.toMap)))
+  def connect(bootstrapServers: String): PyBrokerHandle =
+    new PyBrokerHandle(DockerKafka.connect(bootstrapServers))
 }
 
-final class PyBrokerHandle private[kafka] (private val broker: InMemoryBroker) {
+@com.bitsofbigdata.sparky.InternalApi
+final class PyBrokerHandle private[kafka] (private val broker: com.bitsofbigdata.sparky.KafkaBroker) {
 
   def bootstrapServers(): String = broker.bootstrapServers
 
@@ -74,7 +75,6 @@ final class PyBrokerHandle private[kafka] (private val broker: InMemoryBroker) {
       row: java.util.List[AnyRef]
     }.asJava
 
-  def reset(): Unit = broker.reset()
 
   def close(): Unit = broker.close()
 }

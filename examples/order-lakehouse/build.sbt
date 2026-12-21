@@ -16,7 +16,7 @@ ThisBuild / resolvers += "Apache Snapshots" at "https://repository.apache.org/co
 
 lazy val sparkVersion   = "4.2.0"
 lazy val icebergVersion = "1.13.0-SNAPSHOT"
-lazy val sparkyVersion  = "0.1.0-SNAPSHOT"
+lazy val sparkyVersion  = "0.2.0-SNAPSHOT"
 
 // Spark needs these opens on JDK 17+.
 lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx2g") ++
@@ -53,6 +53,7 @@ lazy val root = (project in file("."))
       "org.apache.spark"   %% "spark-sql"                  % sparkVersion,
       "org.apache.spark"   %% "spark-sql-kafka-0-10"       % sparkVersion,
       "org.apache.iceberg" %% "iceberg-spark-runtime-4.2"  % icebergVersion,
+      "org.testcontainers" % "testcontainers-kafka" % "2.0.5" % Test,
       "org.scalatest"      %% "scalatest"                  % "3.2.20" % Test
     ) ++ (if (sparkyFromSources) Nil else Seq(
       "com.bitsofbigdata" %% "sparky-iceberg-spark_4.2" % sparkyVersion % Test,

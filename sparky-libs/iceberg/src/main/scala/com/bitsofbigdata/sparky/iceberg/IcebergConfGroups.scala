@@ -10,6 +10,7 @@ import org.apache.spark.sql.iceberg.sparky.{DriverIcebergScanRule, InMemoryIcebe
  * replaces Iceberg's scan and DML execution paths on small tables (profile `patchedEngine`).
  * Keys verified against Iceberg 1.13 (Spark 4.2 runtime).
  */
+@com.bitsofbigdata.sparky.Experimental
 object IcebergConfGroups {
 
   private val Cat = "spark.sql.catalog.spark_catalog."

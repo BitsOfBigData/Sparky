@@ -6,6 +6,7 @@ import org.apache.spark.sql.internal.{SQLConf, StaticSQLConf}
  * A named set of Spark settings. `static` groups must be applied before the SparkContext /
  * session is created; the others can also be set at runtime via `spark.conf.set`.
  */
+@com.bitsofbigdata.sparky.Experimental
 final case class ConfGroup(name: String, settings: Map[String, String], static: Boolean = false)
 
 /**
@@ -14,6 +15,7 @@ final case class ConfGroup(name: String, settings: Map[String, String], static: 
  * Every group can be applied on its own, which the benchmark uses for ablation. None of these
  * settings changes query results; they change how much machinery runs around the operators.
  */
+@com.bitsofbigdata.sparky.Experimental
 object SparkConfGroups {
 
   /** Things that only matter while the SparkContext boots. */

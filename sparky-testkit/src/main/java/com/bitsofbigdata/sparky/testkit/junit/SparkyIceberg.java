@@ -19,6 +19,7 @@ import org.apache.spark.sql.types.StructType;
  * the test classpath), matching Scala's {@code IcebergTesting}. New tables get a fresh table name
  * ({@link TestPaths#newTableName(String)}) unless an explicit name is given.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class SparkyIceberg {
 
     private SparkyIceberg() {

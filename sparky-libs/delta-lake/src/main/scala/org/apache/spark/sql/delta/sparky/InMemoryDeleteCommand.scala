@@ -22,6 +22,7 @@ import org.apache.spark.sql.types.LongType
  *    rows (rows where the condition is false or null are kept).
  * Unsupported tables use Delta's command.
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryDeleteCommand(
     deltaLog: DeltaLog,
     catalogTable: Option[CatalogTable],

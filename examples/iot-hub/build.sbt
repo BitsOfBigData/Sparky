@@ -14,7 +14,7 @@ ThisBuild / resolvers += Resolver.mavenLocal
 
 lazy val sparkVersion          = "4.2.0"
 lazy val deltaVersion          = "4.4.1"
-lazy val sparkyVersion         = "0.1.0-SNAPSHOT"
+lazy val sparkyVersion         = "0.2.0-SNAPSHOT"
 lazy val testcontainersVersion = "2.0.5"
 
 // Spark needs these opens on JDK 17+.
@@ -39,7 +39,7 @@ lazy val sparkJavaHome: Option[File] =
  *  - `com.bitsofbigdata.sparky.iothub.sparkytestkit`: the same tests on sparky-testkit's helpers.
  * One `Test` configuration with all Sparky modules as plain test dependencies. Each set runs in a
  * forked JVM of its own (`testGrouping`): the JVM has one SparkContext, and the sets pick their
- * profiles differently (plain: patchedEngine in code; testkit: `-Dsparky.profile`, from
+ * profiles differently (plain: SparkySession defaults or original Spark; testkit: `-Dsparky.profile`, from
  * `SPARKY_PROFILE`, default planRewrites).
  */
 lazy val PlainPackage   = "com.bitsofbigdata.sparky.iothub.plain"
@@ -110,3 +110,7 @@ lazy val root = (project in file("."))
       }
     ))
   )
+
+// Same 120 cases as testPlain. The full testTestkit run also includes DeltaCommitsSpec.
+addCommandAlias("testMatched", "testOnly " + Seq("Delivery", "ErrorTopic", "Ingestion", "LateReading",
+  "Meter", "Pipeline", "Reading").map(name => s"$TestkitPackage.${name}Spec").mkString(" "))

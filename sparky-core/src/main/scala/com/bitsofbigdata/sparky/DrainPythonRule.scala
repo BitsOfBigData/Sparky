@@ -34,6 +34,7 @@ import org.apache.spark.sql.execution.python.EvalPythonExec
  *
  * Active whenever [[SparkyConf.SingleStageEnabled]] is on (`planRewrites` and `patchedEngine`).
  */
+@com.bitsofbigdata.sparky.InternalApi
 object DrainPythonRule extends Rule[SparkPlan] {
 
   private val DefaultMaxDrainRows = 10000
@@ -98,6 +99,7 @@ object DrainPythonRule extends Rule[SparkPlan] {
     })
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 final case class DrainPythonExec(child: SparkPlan, maxDrainRows: Int) extends UnaryExecNode {
   override def output: Seq[Attribute] = child.output
   override def outputPartitioning: Partitioning = child.outputPartitioning

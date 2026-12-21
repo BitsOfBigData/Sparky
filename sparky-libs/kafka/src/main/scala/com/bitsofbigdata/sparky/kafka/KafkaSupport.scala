@@ -5,6 +5,7 @@ import com.bitsofbigdata.sparky.kafka.spark.SparkyKafkaSparkExtensions
 import org.apache.spark.sql.SparkSessionExtensions
 
 /** [[SparkyComponents.KAFKA]]: registered through ServiceLoader. */
+@com.bitsofbigdata.sparky.InternalApi
 class KafkaSupport extends ComponentSupport {
 
   override def component: SparkyComponents = SparkyComponents.KAFKA

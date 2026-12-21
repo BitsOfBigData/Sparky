@@ -8,58 +8,33 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters._
 
-import com.bitsofbigdata.sparky.{KafkaBroker, SparkyExtensions}
-import com.bitsofbigdata.sparky.testkit.{DataFrameAssertions, DeltaTesting, Isolation, SparkyTestSession, StreamingTesting, TestPaths}
+import com.bitsofbigdata.sparky.testkit.{DataFrameAssertions, DeltaTesting, ScopedKafka, SparkyTestContext, SparkyTestScope, StreamingTesting}
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import org.apache.spark.sql.{DataFrame, Row, SparkSession}
 import org.apache.spark.sql.streaming.Trigger
-import org.scalatest.{Args, BeforeAndAfterEach, ParallelTestExecution, Status}
+import org.scalatest.{Args, ParallelTestExecution, Status}
 import org.scalatest.funsuite.AnyFunSuite
 
-/**
- * Integration tests of the hub: Sparky's in-memory Kafka (no Docker), real Delta tables, the
- * streaming query run with `Trigger.AvailableNow`. Every test gets its own broker, topics, tables
- * and checkpoint, and runs in parallel.
- *
- * Built on sparky-testkit's helpers, each picked on its own:
- *  - `SparkyTestSession`: the session, profile switchable with `-Dsparky.profile` / `SPARKY_PROFILE`;
- *  - `TestPaths`: fresh paths, local or S3 (`-Dsparky.storage=s3` / `SPARKY_STORAGE=s3`);
- *  - `DataFrameAssertions`: row comparison with a readable diff;
- *  - `DeltaTesting` / `StreamingTesting`: reading Delta tables and awaiting streaming queries;
- *  - `Isolation`: undo what a test did to the shared session, through ScalaTest's own hooks.
- */
-trait IotHubSuite extends AnyFunSuite with BeforeAndAfterEach with ParallelTestExecution with org.scalatest.LoneElement {
+/** One native Kafka container per JVM. Every invocation owns its topic names and checkpoint. */
+trait IotHubSuite extends AnyFunSuite with ParallelTestExecution with org.scalatest.LoneElement {
 
-  /**
-   * A session of its own per test (`ParallelTestExecution`: one suite instance per test, tests run
-   * concurrently), on the JVM's one SparkContext from `SparkyTestSession`.
-   */
-  protected lazy val spark: SparkSession = SparkyTestSession.getOrCreate().newSession()
-
-  /** A fresh location for a table or checkpoint. */
-  protected def newPath(name: String): String = TestPaths.newPath(name)
+  private var scope: SparkyTestScope = _
+  protected def spark: SparkSession = scope.spark
 
   /** `df` contains exactly `expected`, in any order. */
   protected def assertRows(df: DataFrame)(expected: Row*): Unit = DataFrameAssertions.assertRows(df)(expected: _*)
 
   protected def readDelta(path: String): DataFrame = DeltaTesting.readDelta(spark, path)
 
-  private var snapshot: Isolation.Snapshot = _
-  private val brokers = ArrayBuffer.empty[KafkaBroker]
-
-  override protected def beforeEach(): Unit = {
-    super.beforeEach()
-    // Conf and streams are the test's own session's; the cache and the catalog are shared by all
-    // sessions, so clearing them would hit tests running at the same time.
-    snapshot = Isolation.snapshot(spark, Isolation.Options.Parallel)
-  }
-
-  override protected def afterEach(): Unit =
-    try super.afterEach()
-    finally {
-      brokers.foreach(b => try b.close() catch { case _: Throwable => () })
-      brokers.clear()
-      if (snapshot != null) snapshot.restore()
+  override protected def withFixture(test: NoArgTest): org.scalatest.Outcome =
+    IotHubSuite.context.run(test.name) { current =>
+      scope = current
+      try {
+        val result = super.withFixture(test)
+        if (!result.isSucceeded) current.finish(failed = true)
+        result
+      }
+      finally scope = null
     }
 
   /** `IOT_HUB_PARALLEL=false` (read by build.sbt too): no distributor, so the suite's tests run one at a time. */
@@ -75,27 +50,24 @@ trait IotHubSuite extends AnyFunSuite with BeforeAndAfterEach with ParallelTestE
   /** A fresh hub: own topics, tables and checkpoint. */
   protected def newHub(): Hub = {
     val n = IotHubSuite.hubs.incrementAndGet()
-    val prefix = s"${getClass.getSimpleName.toLowerCase}-${System.nanoTime()}-$n"
-    // Sparky's in-memory Kafka, a broker per hub: input, output and error topics, shared with no
-    // other test. The job's format("kafka") reaches it through kafka.bootstrap.servers; no Docker.
-    val broker = SparkyExtensions.InMemoryKafka.newBroker()
-    brokers += broker
+    val broker = scope.kafka
+    val prefix = scope.name(s"hub$n")
+    val names = broker.createTopics(List("devices", "readings", "readings-versioned", "errors")
+      .map(label => s"hub$n-$label").asJava, 1)
     val config = IotHubConfig(
       bootstrapServers = broker.bootstrapServers,
-      devicesTopic = s"$prefix-devices",
-      readingsTopic = s"$prefix-readings",
-      outputTopic = s"$prefix-readings-versioned",
-      basePath = newPath("iot"),
-      checkpointPath = newPath("checkpoint"),
-      appId = prefix, // query name and Delta txnAppId: unique, hubs run at the same time
+      devicesTopic = names.get(0),
+      readingsTopic = names.get(1),
+      outputTopic = names.get(2),
+      basePath = scope.newPath("iot"),
+      checkpointPath = scope.newPath("checkpoint"),
+      appId = prefix,
       trigger = Trigger.AvailableNow(),
-      errorsTopic = s"$prefix-errors",
-      errorProducer = Some(ErrorTopic.producerFactory(broker.bootstrapServers)))
-    Seq(config.devicesTopic, config.readingsTopic, config.outputTopic, config.errorsTopic).foreach(broker.createTopic)
+      errorsTopic = names.get(3))
     new Hub(config, broker)
   }
 
-  protected final class Hub(val config: IotHubConfig, broker: KafkaBroker) {
+  protected final class Hub(val config: IotHubConfig, broker: ScopedKafka) extends HubFixture {
     private var ingress = t0.plus(JDuration.ofHours(1))
     val reports: ArrayBuffer[BatchReport] = ArrayBuffer.empty
 
@@ -169,24 +141,12 @@ trait IotHubSuite extends AnyFunSuite with BeforeAndAfterEach with ParallelTestE
   protected def ts(json: JsonNode, field: String): Instant = Instant.parse(json.get(field).asText())
 }
 
-/**
- * The job's error producer: Sparky's in-memory Kafka, one broker per hub, so errors stay in the
- * test JVM and are read back with `readStrings`, no consumer and no polling.
- */
-object ErrorTopic {
-
-  /**
-   * Runs on Spark's executors: Spark serializes this function (it captures only `props`), never a
-   * producer. Executors of `local[*]` share the test JVM; the producer finds the hub's broker by
-   * the `bootstrap.servers` in `props`.
-   */
-  def producerFactory(bootstrapServers: String): ErrorProducerFactory = {
-    val props = ErrorProducerFactory.properties(bootstrapServers)
-    () => SparkyExtensions.InMemoryKafka.createProducer[String, String](props)
-  }
-}
-
 object IotHubSuite {
+  lazy val context: SparkyTestContext = {
+    val builder = SparkyTestContext.builder().master("local[*]")
+    sys.env.get("SPARKY_EXAMPLE_KAFKA").fold(builder.kafkaDocker())(builder.kafkaConnect).build()
+  }
+
   /** Unique in the JVM: hubs of tests running at the same time get different names. */
   private[sparkytestkit] val hubs = new AtomicInteger()
 }

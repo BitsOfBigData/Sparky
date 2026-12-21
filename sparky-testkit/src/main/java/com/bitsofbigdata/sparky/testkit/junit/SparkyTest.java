@@ -12,17 +12,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * Zero-boilerplate JUnit 5/6 setup for Sparky tests. Annotate your test class and declare the
- * resources each test needs as method parameters ({@code SparkSession}, {@code KafkaBroker},
+ * resources each test needs as method parameters ({@code SparkSession}, {@code ScopedKafka},
  * {@code SparkyPaths}):
  *
  * <pre>{@code
- * @SparkyTest(parallel = true)
+ * @SparkyTest
  * class OrderPipelineTest {
  *     @Test
- *     void aggregatesOrders(SparkSession spark, KafkaBroker kafka, SparkyPaths paths) {
+ *     void aggregatesOrders(SparkSession spark, ScopedKafka kafka, SparkyPaths paths) {
  *         String table = paths.newPath("orders");
- *         kafka.send("orders-in", "c1", "{\"customer\":\"c1\",\"amount\":120}");
- *         OrderPipeline.run(spark, kafka.bootstrapServers(), table, paths.newPath("chk"));
+ *         String input = kafka.createTopic("orders-in");
+ *         kafka.send(input, "c1", "{\"customer\":\"c1\",\"amount\":120}");
+ *         OrderPipeline.run(spark, kafka.bootstrapServers(), input, table, paths.newPath("chk"));
  *         SparkyAssertions.assertRows(SparkyDelta.readDelta(spark, table), RowFactory.create("c1", 120));
  *     }
  * }
@@ -32,15 +33,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * {@code SPARKY_PROFILE} decides (defaulting to {@code PLAN_REWRITES}); name a {@code profile}
  * (e.g. {@code @SparkyTest(profile = ProfileLevel.PATCHED_ENGINE)}) to pin it in code.</p>
  *
- * <p>Each test gets automatic session isolation (and its own {@code newSession()} when
- * {@code parallel = true}), fresh never-reused {@code SparkyPaths}, and an auto-closing in-memory
- * {@code KafkaBroker} whenever a {@code @BeforeEach}, {@code @Test}, or {@code @AfterEach} method
+ * <p>Each test gets automatic session isolation including its own {@code newSession()},
+ * fresh {@code SparkyPaths}, and a scoped Docker
+ * {@code ScopedKafka} whenever a {@code @BeforeEach}, {@code @Test}, or {@code @AfterEach} method
  * requests one (all lifecycle methods of a test receive the same per-test instances).</p>
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @ExtendWith(SparkyExtension.class)
+@com.bitsofbigdata.sparky.Experimental
 public @interface SparkyTest {
 
     /**
@@ -56,9 +58,7 @@ public @interface SparkyTest {
      */
     SparkyComponents[] components() default {};
 
-    /**
-     * When {@code true}, each test receives its own {@code spark.newSession()} and uses
-     * parallel-safe isolation (leaving shared caches and catalog alone).
-     */
+    /** Compatibility flag. Every invocation now has its own scope. */
+    @Deprecated
     boolean parallel() default false;
 }

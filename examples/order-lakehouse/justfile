@@ -1,5 +1,4 @@
-# order-lakehouse tasks. Tests run on Sparky's in-memory Kafka + Apache Iceberg (no Docker).
-# Sparky comes from the repository's sources (../..); SPARKY=published uses ~/.m2.
+# order-lakehouse tests require Docker for apache/kafka-native:4.0.0.
 
 export PATH := env("HOME") / ".local/bin" + ":" + env("PATH")
 

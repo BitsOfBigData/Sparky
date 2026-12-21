@@ -5,6 +5,7 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.common.{KafkaFuture, TopicPartition}
 
 /** Package-private constructors and accessors of kafka-clients' admin results, for sparky-kafka's in-memory `Admin`. */
+@com.bitsofbigdata.sparky.InternalApi
 object SparkyAdminAccess {
 
   def listTopicsResult(topics: java.util.Map[String, TopicListing]): ListTopicsResult =

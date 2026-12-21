@@ -6,6 +6,7 @@ import org.apache.spark.sql.internal.SQLConf
  * Sparky's configuration keys. Profiles set them; every rule Sparky installs is inert until its
  * key is on, so the extensions can be loaded (ServiceLoader) into any session without effect.
  */
+@com.bitsofbigdata.sparky.Experimental
 object SparkyConf {
   /** Name of the active profile (`singleNodeConfig`, `planRewrites`, `patchedEngine`). Informational. */
   val Profile            = "spark.sparky.profile"

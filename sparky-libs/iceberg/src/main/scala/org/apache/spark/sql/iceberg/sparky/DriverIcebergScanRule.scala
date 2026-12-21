@@ -30,6 +30,7 @@ import org.apache.spark.sql.execution.datasources.v2.DataSourceV2Relation
  * metadata columns (`_file`, `_pos`, ...), tables with delete files or non-Parquet files, tables
  * larger than `spark.sparky.iceberg.driverState.maxBytes`, and any DDL/DML target relation.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] with Logging {
 
   override def apply(plan: LogicalPlan): LogicalPlan = {
@@ -96,6 +97,7 @@ class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] wit
   }
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object DriverIcebergScanRule {
   val Enabled  = "spark.sparky.iceberg.driverState.enabled"
   val MaxBytes = "spark.sparky.iceberg.driverState.maxBytes"

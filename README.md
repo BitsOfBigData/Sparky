@@ -31,7 +31,11 @@ dependencies `Provided`), or individual modules (`sparky-core`, `sparky-delta-la
 `sparky-testkit`) as test dependencies. Specs, base classes and helpers stay as they are
 ([`examples/iot-hub`, package `plain`](examples/iot-hub/src/test/scala/com/bitsofbigdata/sparky/iothub/plain)). `sparky-testkit` is optional: independent helpers (DataFrame
 and job assertions, isolation of a shared session, fresh paths, Delta helpers, a shared session
-switchable with `-Dsparky.profile`) to pick from, no base class ([docs](https://sparky.bitsofbigdata.com/docs/modules/)).
+switchable with `-Dsparky.profile`) to pick from, no base class ([docs](https://sparky.bitsofbigdata.com/docs/testkit/)).
+
+## API stability
+
+Use `SparkySession.builder()` and `SparkyProfiles` as the stable JVM entry points. `@Experimental` APIs such as `SparkyTestContext` may change between releases. `@InternalApi` identifies implementation details that applications should avoid.
 
 ## Profiles
 
@@ -39,7 +43,7 @@ Each level contains the previous one.
 
 | profile | what it changes | guarantee |
 |---|---|---|
-| `stock` | Plain Spark (`local[*]`), minimal active component wiring, and in-memory Kafka when on the classpath | plain Spark semantics |
+| `stock` | Plain Spark (`local[*]`), minimal active component wiring | plain Spark semantics |
 | `singleNodeConfig` | Spark settings only, for tiny data on one node (CI): no UI, `local[1]`, 1 shuffle partition, no AQE, interpreted expressions, fork-free local FS | stock Spark semantics |
 | `planRewrites` | + plan rules (`SingleStageRule`, `fast-rule-exec`): 1-partition shuffles become a narrow coalesce (one stage, one task) without Catalyst metering | same results as stock (conformance corpus, checked before every release) |
 | `patchedEngine` | + replaced Spark internals: shuffle-free jobs inline without the DAGScheduler; with Delta/Iceberg: driver-side table state, in-memory MERGE/UPDATE/DELETE, lean writes | one writing process, reliable storage, test-sized data |
@@ -62,7 +66,7 @@ Sparky only touches sessions built with `SparkySession.builder()`; plain `SparkS
 | `sparky-core` | yes | API, profiles, plan rules, inline engine, fast rule executor |
 | `sparky-libs/delta-lake` | yes | component `DELTA_LAKE` |
 | `sparky-libs/iceberg` | yes | component `ICEBERG` (driver-side snapshot cache, in-memory DML &amp; writes on `patchedEngine`) |
-| `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`), `SparkyExtensions.dockerKafka()` (pre-tuned Docker Kafka + `KafkaTap` + batch/tx helpers), and `SparkyExtensions.InMemoryKafka`: in-memory Kafka `Producer`, `Consumer`, `Admin`, and Spark's `format("kafka")` on them ([docs](https://sparky.bitsofbigdata.com/docs/modules/)) |
+| `sparky-libs/kafka` | yes | component `KAFKA` (fast real-broker defaults, pooled `AdminClient`/`KafkaConsumer` on `patchedEngine`), `SparkyExtensions.dockerKafka()` (pre-tuned Docker Kafka + `KafkaTap` + batch/tx helpers) ([docs](https://sparky.bitsofbigdata.com/docs/kafka/)) |
 | `sparky-testkit` | yes | optional helpers, any test framework: `SparkyTestkit` (`withSparkyTest`), `DataFrameAssertions`, `JobAssertions`, `Isolation`, `TestPaths` / `SparkyPaths`, `DeltaTesting`, `IcebergTesting`, `StreamingTesting`, `SparkyTestSession`; Java: `testkit.junit` (`@SparkyTest`, `SparkyAssertions`, `SparkyDelta`, `SparkyIceberg`, `SparkyStreaming`, `SparkyIsolation`); `SPARKY_STORAGE=local\|s3` |
 | `sparky-all` | yes | convenience empty-JAR aggregator pulling `core`, `delta-lake`, `iceberg`, `kafka`, and `testkit` in one dependency |
 | `examples/*` | no | own sbt builds, not part of the main build |
@@ -81,15 +85,14 @@ sbt publishM2                                    # into ~/.m2 for other local pr
 `examples/` holds realistic projects that try Sparky out, each with its own sbt build that uses
 Sparky from this repository's sources (the main build does not know about them):
 
-- [`examples/iot-hub`](examples/iot-hub/README.md): Kafka → Delta Lake streaming job, 30
-  integration tests on Sparky's in-memory Kafka (no Docker), in two sets, by package: `plain` (the project's own
-  setup, its session and Kafka lines switched to Sparky) and `sparkytestkit` (on sparky-testkit's helpers) (`cd examples/iot-hub && just test`, `just run-test-allprofiles`).
+- [`examples/iot-hub`](examples/iot-hub/README.md): Kafka → Delta Lake streaming job, 120 plain and 122 testkit
+  integration tests on native Docker Kafka, in two sets, by package: `plain` (the project's own
+  setup, only the session builder switched to Sparky) and `sparkytestkit` (on sparky-testkit's helpers) (`cd examples/iot-hub && just test`, `just run-test-allprofiles`).
 - [`examples/iot-analytics`](examples/iot-analytics/README.md): Kafka → per-meter stats (Spark
-  state) → Kafka; its tests run Spark's own `format("kafka")` on Sparky's in-memory Kafka, a broker
-  per test, suites in parallel, no Docker (`cd examples/iot-analytics && just test`).
+  state) → Kafka; its tests run Spark's own `format("kafka")` on native Docker Kafka, with distinct topics per test, suites in parallel (`cd examples/iot-analytics && just test`).
 - [`examples/order-lakehouse`](examples/order-lakehouse/README.md): Kafka → 5 Apache Iceberg tables
   (hidden partitioning, `MERGE INTO`, `DELETE`, time travel), 22 streaming integration tests on
-  `sparky-iceberg` + `sparky-kafka` + `sparky-testkit`, parallel by default, no Docker
+  `sparky-iceberg` + `sparky-kafka` + `sparky-testkit`, parallel by default, Docker required
   (`cd examples/order-lakehouse && just test`, `just run-test-allprofiles`).
 
 ## Docs

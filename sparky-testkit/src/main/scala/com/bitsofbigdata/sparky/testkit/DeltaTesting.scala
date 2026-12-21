@@ -15,6 +15,7 @@ import org.apache.spark.sql.types.StructType
  *   assert(deltaOperations(spark, path) == Seq("WRITE", "MERGE"))
  * }}}
  */
+@com.bitsofbigdata.sparky.Experimental
 object DeltaTesting {
 
   /** Writes `df` as a new Delta table at `path` (default: a fresh one) and returns the path. */

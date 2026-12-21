@@ -121,34 +121,16 @@ class DockerKafkaSpec extends AnyFunSuite {
     try {
       val err = intercept[IllegalStateException](SparkyExtensions.dockerKafka().start(KafkaImage.NATIVE_3_8))
       assert(err.getMessage.contains("testcontainers-kafka"), err.getMessage)
-      assert(err.getMessage.contains("SparkyExtensions.InMemoryKafka"), err.getMessage)
       assert(err.getMessage.contains("connect(bootstrapServers)"), err.getMessage)
     } finally {
       Thread.currentThread().setContextClassLoader(prev)
     }
   }
 
-  test("sendAll, transactions, and KafkaTap work identically on InMemoryKafka") {
-    val broker = SparkyExtensions.InMemoryKafka.newBroker()
-    try {
-      exerciseBrokerApi(broker)
-      // Watching a topic before it exists picks it up once created
-      val lateTap = broker.watch("created-later")
-      broker.createTopic("created-later")
-      broker.send("created-later", "k", "hello")
-      val rec = lateTap.awaitFirst(r => "hello" == r.value(), Duration.ofSeconds(5))
-      assert(rec.key() == "k")
-      // broker.close() closes active taps automatically
-      broker.close()
-    } finally {
-      broker.close()
-    }
-  }
-
   test("SparkyExtensions.dockerKafka() starts pre-tuned apache/kafka-native container, supports connect(), batch, tx, and KafkaTap") {
     assume(DockerClientFactory.instance().isDockerAvailable, "Docker is not available")
 
-    val kafka = SparkyExtensions.dockerKafka().start(KafkaImage.NATIVE_3_8)
+    val kafka = SparkyExtensions.dockerKafka().start()
     try {
       exerciseBrokerApi(kafka)
 
@@ -171,7 +153,7 @@ class DockerKafkaSpec extends AnyFunSuite {
     assume(DockerClientFactory.instance().isDockerAvailable, "Docker is not available")
 
     val cfg = DockerKafkaLaunchConfig(
-      image = KafkaImage.NATIVE_3_8.image(),
+      image = KafkaImage.DEFAULT.image(),
       tmpfsEnabled = true,
       tmpfsSize = "128m",
       defaultPartitions = 1,

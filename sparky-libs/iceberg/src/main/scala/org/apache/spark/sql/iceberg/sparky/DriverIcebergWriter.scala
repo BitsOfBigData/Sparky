@@ -18,6 +18,7 @@ import org.apache.spark.sql.catalyst.InternalRow
  * `DataFile`s (with real Iceberg field IDs, partition tuples and metrics) without spawning a Spark
  * write job.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object DriverIcebergWriter {
 
   private val taskIds = new AtomicLong(1L)

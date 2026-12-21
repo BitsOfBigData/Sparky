@@ -12,6 +12,7 @@ import org.apache.spark.sql.execution.command.ExecutedCommandExec
  * `spark.sparky.delta.inMemoryDml.enabled` is on; each falls back to Delta's own command
  * for what it does not support.
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryDmlStrategy(session: SparkSession) extends SparkStrategy {
   override def apply(plan: LogicalPlan): Seq[SparkPlan] = plan match {
     case m: MergeIntoCommand if InMemoryMergeCommand.enabled(session) =>

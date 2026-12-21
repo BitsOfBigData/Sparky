@@ -9,10 +9,11 @@ import org.apache.spark.sql.SparkSession
  * A level plus the components it wires in, resolved to named groups of settings. Immutable;
  * built by [[SparkyProfiles]] and applied by [[SparkySession.builder]].
  */
+@com.bitsofbigdata.sparky.Stable
 final class Profile private[sparky] (
     val level: ProfileLevel,
     val components: Seq[SparkyComponents],
-    val groups: Seq[ConfGroup],
+    @(Experimental @scala.annotation.meta.getter) val groups: Seq[ConfGroup],
     val autoDetected: Boolean = false,
     val autoDetectConflicts: Seq[SparkyComponents] = Nil,
     val envConfigured: Boolean = false,
@@ -23,20 +24,24 @@ final class Profile private[sparky] (
 
   def name: String = level.profileName()
 
+  @Experimental
   def groupNames: Seq[String] = groups.map(_.name)
 
   /** Every setting of the profile, including `spark.sparky.profile` / `spark.sparky.components`. */
+  @Experimental
   def settings: Map[String, String] =
     SparkConfGroups.settings(groups) +
       (SparkyConf.Profile -> name) +
       (SparkyConf.Components -> components.map(_.name).mkString(","))
 
+  @Experimental
   def settingsAsJava: java.util.Map[String, String] = settings.asJava
 
   /**
    * The settings a running session can switch with `spark.conf.set` (non-static SQL settings and
    * Sparky's switches). Used to compare stock and profile inside one JVM.
    */
+  @Experimental
   def sessionSettings: Map[String, String] = {
     // core groups: non-static spark.sql.* keys; component groups: everything except their static groups
     val (core, componentGroups) = groups.partition(SparkConfGroups.known.contains)
@@ -49,6 +54,7 @@ final class Profile private[sparky] (
    * The profile without some groups (ablation, or opting out of e.g. `codegen` or `local-fs`).
    * On an `envConfigured` profile, groups absent from the environment-selected level are ignored.
    */
+  @Experimental
   @varargs def without(groupNames: String*): Profile = {
     if (!envConfigured) {
       val unknown = groupNames.filterNot(this.groupNames.contains)
@@ -68,6 +74,7 @@ final class Profile private[sparky] (
   }
 
   /** The profile plus extra groups (e.g. [[SparkConfGroups.singlePassAnalyzer]]); replaces any group with the same name. */
+  @Experimental
   @varargs def plus(extra: ConfGroup*): Profile = {
     val extraNames = extra.map(_.name).toSet
     new Profile(
@@ -84,6 +91,7 @@ final class Profile private[sparky] (
   }
 
   /** Needs an [[InlineSparkContext]], which only [[SparkySession.builder]] creates. */
+  @InternalApi
   def needsInlineContext: Boolean = groups.contains(SparkConfGroups.inline)
 
   /** True when `session` runs with this profile's level and (at least) its components. */

@@ -9,6 +9,7 @@ import java.util.Objects;
  * (~2-4 s instead of ~8-12 s for JVM images). Use {@link #of(String)} for any other version or
  * private registry mirror.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class KafkaImage {
 
     /** Apache Kafka 3.8 GraalVM native image ({@code apache/kafka-native:3.8.0}). */

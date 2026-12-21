@@ -5,6 +5,7 @@ import scala.util.control.NonFatal
 import com.bitsofbigdata.sparky.{ComponentSupport, ConfGroup, ProfileLevel, SparkyComponents}
 
 /** [[SparkyComponents.DELTA_LAKE]]: registered through ServiceLoader. */
+@com.bitsofbigdata.sparky.InternalApi
 class DeltaLakeSupport extends ComponentSupport {
 
   override def component: SparkyComponents = SparkyComponents.DELTA_LAKE

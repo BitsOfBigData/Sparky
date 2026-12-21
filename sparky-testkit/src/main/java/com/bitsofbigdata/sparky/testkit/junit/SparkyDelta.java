@@ -16,6 +16,7 @@ import org.apache.spark.sql.types.StructType;
  * classpath), matching Scala's {@code DeltaTesting}. New tables go to a fresh path
  * ({@link TestPaths#newPath(String)}) unless an explicit path is given.
  */
+@com.bitsofbigdata.sparky.Experimental
 public final class SparkyDelta {
 
     private SparkyDelta() {

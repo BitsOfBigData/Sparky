@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.Map;
 
-import com.bitsofbigdata.sparky.KafkaBroker;
-import com.bitsofbigdata.sparky.ProfileLevel;
+import com.bitsofbigdata.sparky.testkit.ScopedKafka;
+import com.bitsofbigdata.sparky.testkit.SparkyTestScope;
+import com.bitsofbigdata.sparky.testkit.TestStorage;
+import org.junit.jupiter.api.condition.EnabledIf;
 import com.bitsofbigdata.sparky.testkit.SparkyPaths;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
@@ -20,19 +22,25 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Verifies the A -> B -> C JUnit onboarding flow: {@link SparkyTest} annotation with injected
- * {@link SparkSession}, {@link KafkaBroker}, and {@link SparkyPaths}.
+ * {@link SparkSession}, {@link ScopedKafka}, and {@link SparkyPaths}.
  */
-@SparkyTest(parallel = true)
+@SparkyTest
 class SparkyAnnotationJUnitTest {
 
+    static boolean hasDocker() {
+        return TestStorage.dockerAvailable();
+    }
+
     @Test
-    void injectsSessionKafkaAndPaths(SparkSession spark, KafkaBroker kafka, SparkyPaths paths) {
+    @EnabledIf("hasDocker")
+    void injectsSessionKafkaAndPaths(SparkSession spark, ScopedKafka kafka, SparkyPaths paths) {
         String table = paths.newPath("orders");
+        String topic = kafka.createTopic("orders-in");
         assertTrue(table.contains("injectsSessionKafkaAndPaths-orders"));
 
-        kafka.send("orders-in", "c1", "{\"customer\":\"c1\",\"amount\":120}");
-        kafka.send("orders-in", "c1", "{\"customer\":\"c1\",\"amount\":80}");
-        assertEquals(2, kafka.readStrings("orders-in").size());
+        kafka.send(topic, "c1", "{\"customer\":\"c1\",\"amount\":120}");
+        kafka.send(topic, "c1", "{\"customer\":\"c1\",\"amount\":80}");
+        assertEquals(2, kafka.readStrings(topic).size());
 
         Dataset<Row> orders = spark.sql("SELECT * FROM VALUES ('c1', 120), ('c1', 80) AS t(customer, amount)");
         writeDeltaAt(orders, table);
@@ -52,7 +60,9 @@ class SparkyAnnotationJUnitTest {
     }
 
     @Test
-    void withConfRestoresRuntimeSettings(SparkSession spark) {
+    void withConfRestoresRuntimeSettings(SparkSession spark, SparkyTestScope scope) {
+        assertSame(spark, scope.spark());
+        assertEquals(scope.id(), spark.catalog().currentDatabase());
         String before = spark.conf().get("spark.sql.session.timeZone");
         String inside = SparkyIsolation.withConf(spark, Map.of("spark.sql.session.timeZone", "Europe/Warsaw"),
                 () -> spark.conf().get("spark.sql.session.timeZone"));
@@ -61,23 +71,24 @@ class SparkyAnnotationJUnitTest {
     }
 
     @Nested
+    @EnabledIf("com.bitsofbigdata.sparky.testkit.junit.SparkyAnnotationJUnitTest#hasDocker")
     class BeforeEachInjection {
         private String expectedBootstrap;
         private String seedTable;
+        private String topic;
 
         @BeforeEach
-        void setup(SparkSession spark, KafkaBroker kafka, SparkyPaths paths) {
+        void setup(SparkSession spark, ScopedKafka kafka, SparkyPaths paths) {
             expectedBootstrap = kafka.bootstrapServers();
-            kafka.createTopic("orders-in");
-            kafka.send("orders-in", "seed", "from-before-each");
+            topic = kafka.createTopic("orders-in");
+            kafka.send(topic, "seed", "from-before-each");
             seedTable = writeDeltaAt(spark.sql("SELECT 1 AS id, 'seed' AS v"), paths.newPath("seed"));
         }
 
         @Test
-        void testReceivesSamePerTestResourcesAsBeforeEach(SparkSession spark, KafkaBroker kafka, SparkyPaths paths) {
+        void testReceivesSamePerTestResourcesAsBeforeEach(SparkSession spark, ScopedKafka kafka, SparkyPaths paths) {
             assertEquals(expectedBootstrap, kafka.bootstrapServers());
-            assertTrue(kafka.topics().contains("orders-in"));
-            assertEquals(List.of("from-before-each"), kafka.readStrings("orders-in"));
+            assertEquals(List.of("from-before-each"), kafka.readStrings(topic));
             assertRows(readDelta(spark, seedTable), RowFactory.create(1, "seed"));
             assertNotEquals(seedTable, paths.newPath("seed"));
         }

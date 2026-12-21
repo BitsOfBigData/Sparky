@@ -39,6 +39,7 @@ import org.apache.spark.sql.types.{BinaryType, BooleanType, ByteType, DateType, 
  * column mapping, row tracking, identity columns, a log segment with a checkpoint, a table above
  * `spark.sparky.delta.inMemoryDml.maxBytes`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryMergeCommand(
     @transient source: LogicalPlan,
     @transient target: LogicalPlan,
@@ -325,6 +326,7 @@ case class InMemoryMergeCommand(
   }
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object InMemoryMergeCommand {
   val Enabled  = "spark.sparky.delta.inMemoryDml.enabled"
 

@@ -18,6 +18,7 @@ import org.apache.spark.scheduler.{InlineJobRunner, InlineSparkContextBase}
  * local properties, so `spark.conf.set(SparkyConf.InlineEnabled, "false")` switches it off for SQL;
  * `sc.setLocalProperty` for RDD-level jobs on the current thread.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(config) {
 
   private val defaultInline = config.getBoolean(SparkyConf.InlineEnabled, defaultValue = true)

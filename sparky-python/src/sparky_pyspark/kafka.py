@@ -1,4 +1,4 @@
-"""Python wrapper for Sparky's in-memory Kafka broker (`sparky-kafka`)."""
+"""Python wrapper for Sparky's native Docker Kafka broker (`sparky-kafka`)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class KafkaRecord:
 
 
 class KafkaBroker:
-    """Handle to an isolated in-memory Kafka broker inside the Spark driver JVM."""
+    """Handle to a real Kafka broker."""
 
     def __init__(self, j_handle, jvm) -> None:
         self._j = j_handle
@@ -94,9 +94,6 @@ class KafkaBroker:
             )
         return out
 
-    def reset(self) -> None:
-        self._j.reset()
-
     def close(self) -> None:
         self._j.close()
 
@@ -107,25 +104,17 @@ class KafkaBroker:
         self.close()
 
 
-class InMemoryKafka:
-    """Factory for isolated in-memory Kafka brokers (`sparky-kafka`)."""
+class DockerKafka:
+    """Start a native Testcontainers broker or connect to a caller-owned endpoint."""
 
     @staticmethod
     def _bridge(spark: SparkSession):
-        jvm = spark._jvm
-        bridge = getattr(getattr(jvm, "com.bitsofbigdata.sparky.kafka.PyKafkaBridge$"), "MODULE$")
-        return bridge, jvm
+        return getattr(getattr(spark._jvm, "com.bitsofbigdata.sparky.kafka.PyKafkaBridge$"), "MODULE$")
 
     @classmethod
-    def new_broker(
-        cls,
-        spark: SparkSession,
-        configs: Optional[Dict[str, str]] = None,
-    ) -> KafkaBroker:
-        bridge, jvm = cls._bridge(spark)
-        if configs:
-            j_map = jvm.java.util.HashMap()
-            for k, v in configs.items():
-                j_map.put(str(k), str(v))
-            return KafkaBroker(bridge.newBroker(j_map), jvm)
-        return KafkaBroker(bridge.newBroker(), jvm)
+    def start(cls, spark: SparkSession) -> KafkaBroker:
+        return KafkaBroker(cls._bridge(spark).start(), spark._jvm)
+
+    @classmethod
+    def connect(cls, spark: SparkSession, bootstrap_servers: str) -> KafkaBroker:
+        return KafkaBroker(cls._bridge(spark).connect(bootstrap_servers), spark._jvm)

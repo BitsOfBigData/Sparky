@@ -11,6 +11,7 @@ import scala.util.control.NonFatal
  * testcontainers on the test classpath) reached through Hadoop S3A. Tests ask for paths
  * ([[TestPaths.newPath]]), so the same test runs on both.
  */
+@com.bitsofbigdata.sparky.Experimental
 object TestStorage {
 
   val Property = "sparky.storage"

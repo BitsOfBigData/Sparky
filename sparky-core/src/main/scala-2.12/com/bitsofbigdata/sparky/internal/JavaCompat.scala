@@ -1,5 +1,6 @@
 package com.bitsofbigdata.sparky.internal
 
+@com.bitsofbigdata.sparky.InternalApi
 object JavaCompat
   extends scala.collection.convert.DecorateAsJava
     with scala.collection.convert.DecorateAsScala {

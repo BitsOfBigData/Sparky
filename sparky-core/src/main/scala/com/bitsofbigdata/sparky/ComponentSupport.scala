@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory
  * Implementation of one [[SparkyComponents]] value, registered in
  * `META-INF/services/com.bitsofbigdata.sparky.ComponentSupport` of the component's module.
  */
+@com.bitsofbigdata.sparky.InternalApi
 trait ComponentSupport {
   def component: SparkyComponents
 
@@ -58,12 +59,14 @@ trait ComponentSupport {
 }
 
 /** Result of classpath auto-detection: resolved components plus any conflicting catalog candidates. */
+@com.bitsofbigdata.sparky.InternalApi
 final case class AutoDetectResult(
     components: Seq[SparkyComponents],
     conflictingCatalogs: Seq[SparkyComponents]) {
   def hasConflict: Boolean = conflictingCatalogs.size > 1
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object ComponentSupport {
 
   private val log = LoggerFactory.getLogger(getClass)
@@ -86,7 +89,7 @@ object ComponentSupport {
 
   def isAvailable(component: SparkyComponents): Boolean = loaded.contains(component)
 
-  /** Registers every loaded component's always-on session extensions (e.g. in-memory Kafka). */
+  /** Registers every loaded component's always-on session extensions. */
   private[sparky] def registerAllAlwaysOnExtensions(extensions: SparkSessionExtensions): Unit =
     loaded.values.toSeq.sortBy(_.component.ordinal()).foreach(_.registerExtensions(extensions))
 

@@ -23,6 +23,7 @@ import org.apache.spark.sql.execution.datasources.v2.DataSourceV2Relation
 import org.apache.spark.sql.sparky.SparkSessionCompat
 
 /** Shared configuration, counters, and fallback guard for in-memory Iceberg DML and writes. */
+@com.bitsofbigdata.sparky.InternalApi
 object InMemoryIcebergDml {
   val Enabled  = "spark.sparky.iceberg.inMemoryDml.enabled"
   val MaxBytes = "spark.sparky.iceberg.inMemoryDml.maxBytes"
@@ -77,6 +78,7 @@ object InMemoryIcebergDml {
  * `OverwriteByExpression` on Iceberg `SparkTable`s when `spark.sparky.iceberg.inMemoryDml.enabled`
  * is on. Unsupported cases fall back to Spark + Iceberg's native execution.
  */
+@com.bitsofbigdata.sparky.InternalApi
 class InMemoryIcebergDmlRule(session: SparkSession) extends Rule[LogicalPlan] {
 
   override def apply(plan: LogicalPlan): LogicalPlan = {
@@ -127,6 +129,7 @@ class InMemoryIcebergDmlRule(session: SparkSession) extends Rule[LogicalPlan] {
  * `Filter`, `Project`) once in memory, writes genuine Parquet `DataFile`s on the driver via
  * [[DriverIcebergWriter]], and commits atomically via `table.newOverwrite()` / `table.newFastAppend()`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryIcebergReplaceDataCommand(
     @transient originalPlan: ReplaceData,
     @transient originalTable: DataSourceV2Relation,
@@ -269,6 +272,7 @@ case class InMemoryIcebergReplaceDataCommand(
  * Parquet `DataFile`s via [[DriverIcebergWriter]], commits via `table.newFastAppend()` or
  * `table.newOverwrite()`, and updates [[DriverIcebergState]].
  */
+@com.bitsofbigdata.sparky.InternalApi
 case class InMemoryIcebergWriteCommand(
     @transient originalPlan: LogicalPlan,
     @transient targetRelation: DataSourceV2Relation,

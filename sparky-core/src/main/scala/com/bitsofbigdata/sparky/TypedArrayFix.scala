@@ -21,6 +21,7 @@ import org.apache.spark.sql.types.{ArrayType, DataType, ObjectType}
  * The rule (post-hoc resolution, so it also rewrites the deserializer `Dataset` resolves for
  * `collect`) replaces such an `Invoke` by [[TypedArray]], which copies the elements into a `T[]`.
  */
+@com.bitsofbigdata.sparky.InternalApi
 object TypedArrayFix extends Rule[LogicalPlan] {
 
   override def apply(plan: LogicalPlan): LogicalPlan =
@@ -38,6 +39,7 @@ object TypedArrayFix extends Rule[LogicalPlan] {
 }
 
 /** `child.array` copied into an array of class `cls` (same elements, typed array). */
+@com.bitsofbigdata.sparky.InternalApi
 case class TypedArray(child: Expression, cls: Class[_]) extends UnaryExpression {
 
   override def dataType: DataType = ObjectType(cls)
@@ -62,6 +64,7 @@ case class TypedArray(child: Expression, cls: Class[_]) extends UnaryExpression 
   override protected def withNewChildInternal(newChild: Expression): TypedArray = copy(child = newChild)
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object TypedArray {
   def toTypedArray(data: ArrayData, cls: Class[_]): AnyRef = {
     val elements = data.array.asInstanceOf[Array[AnyRef]]

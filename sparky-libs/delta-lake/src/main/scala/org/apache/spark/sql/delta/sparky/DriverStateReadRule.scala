@@ -20,6 +20,7 @@ import org.apache.spark.sql.execution.datasources.{HadoopFsRelation, LogicalRela
  * a schema that changed since analysis, log segments with a checkpoint, and when switched off
  * (`spark.sparky.delta.driverState.enabled`, default false; on in `DeltaConfGroups`).
  */
+@com.bitsofbigdata.sparky.InternalApi
 class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
 
   override def apply(plan: LogicalPlan): LogicalPlan =
@@ -38,6 +39,7 @@ class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
     }
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object DriverStateReadRule extends Logging {
   val Enabled = "spark.sparky.delta.driverState.enabled"
 

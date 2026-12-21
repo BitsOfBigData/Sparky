@@ -10,7 +10,7 @@ from pyspark.sql import SparkSession, functions as F, types as T
 from pyspark.testing import assertDataFrameEqual
 
 import sparky_pyspark as sparky
-from sparky_pyspark import InMemoryKafka, SparkySession
+from sparky_pyspark import DockerKafka, SparkySession
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +88,7 @@ def test_kafka_streaming_foreach_batch_delta_merge(spark, tmp_path):
     table_path = str(tmp_path / "stream_orders")
     chk_path = str(tmp_path / "chk")
 
-    with sparky.isolated(spark), InMemoryKafka.new_broker(spark) as kafka:
+    with sparky.isolated(spark), DockerKafka.start(spark) as kafka:
         kafka.create_topic("orders-in")
         kafka.send("orders-in", json.dumps({"id": "o1", "amount": 100}), key="o1")
         kafka.send("orders-in", json.dumps({"id": "o2", "amount": 50}), key="o2")

@@ -17,12 +17,16 @@ import java.util.concurrent.atomic.AtomicLong
  * `withSparkyTest`): prefixes generated paths and table names with the test's scope while keeping
  * every location globally unique across the JVM.
  */
-final class SparkyPaths private[testkit] (prefix: String) {
+@com.bitsofbigdata.sparky.Experimental
+final class SparkyPaths private[testkit] (prefix: String, root: Option[String] = None) {
   private def cleanPrefix: String = prefix.replaceAll("[^a-zA-Z0-9_-]", "_").take(32)
 
   /** A fresh location named after `name` (not created). */
-  def newPath(name: String): String =
-    if (prefix.isEmpty) TestPaths.newPath(name) else TestPaths.newPath(s"$cleanPrefix-$name")
+  def newPath(name: String): String = {
+    require(name.matches("[a-zA-Z0-9_.-]+"), "Expected a path component")
+    val leaf = if (prefix.isEmpty) name else s"$cleanPrefix-$name"
+    root.fold(TestPaths.newPath(leaf))(base => s"$base/$leaf-${TestPaths.nextId()}")
+  }
 
   def newPath(): String = newPath("t")
 
@@ -39,14 +43,16 @@ final class SparkyPaths private[testkit] (prefix: String) {
   def newTableName(): String = newTableName("t")
 }
 
+@com.bitsofbigdata.sparky.Experimental
 object TestPaths {
 
   private val counter = new AtomicLong()
+  private[testkit] def nextId(): Long = counter.incrementAndGet()
 
   /** Creates a scoped [[SparkyPaths]] instance (useful when passing per-test path factories). */
   def scoped(prefix: String = ""): SparkyPaths = new SparkyPaths(prefix)
 
-  private def keepTestDirs: Boolean =
+  private[testkit] def keepTestDirs: Boolean =
     sys.props.get("sparky.keepTestDirs").orElse(sys.env.get("SPARKY_KEEP_TEST_DIRS")).exists(_.equalsIgnoreCase("true"))
 
   /** This JVM's local root directory for test data. */

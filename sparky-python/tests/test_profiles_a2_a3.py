@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 import sparky_pyspark as sparky
-from sparky_pyspark import InMemoryKafka, SparkySession
+from sparky_pyspark import DockerKafka, SparkySession
 from sparky_pyspark.session import PROFILE_ENV_VAR, PYTEST_CLI_PROFILE_ENV_VAR
 
 
@@ -51,7 +51,7 @@ def test_resolve_profile_rule(monkeypatch):
         assert name in str(exc.value)
 
 
-def test_stock_profile_uses_local_star_and_in_memory_kafka():
+def test_stock_profile_uses_local_star_and_docker_kafka():
     s = (
         SparkySession.builder
         .appName("sparky-py-stock-test")
@@ -62,7 +62,7 @@ def test_stock_profile_uses_local_star_and_in_memory_kafka():
     try:
         assert SparkySession.profile_of(s) == "stock"
         assert s.sparkContext.master == "local[*]"
-        with InMemoryKafka.new_broker(s) as kafka:
+        with DockerKafka.start(s) as kafka:
             kafka.create_topic("ping")
             kafka.send("ping", "hello", key="k1")
             df = (

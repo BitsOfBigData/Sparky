@@ -3,6 +3,7 @@ package org.apache.spark.sparky
 import org.apache.spark.SparkContext
 
 /** Access to `private[spark]` members needed by sparky. Kept minimal on purpose. */
+@com.bitsofbigdata.sparky.InternalApi
 object SparkInternals {
 
   /** Blocks until every event posted so far has reached the listeners. */

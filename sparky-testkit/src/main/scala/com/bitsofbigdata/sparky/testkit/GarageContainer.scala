@@ -8,6 +8,7 @@ import org.testcontainers.images.builder.Transferable
 import org.testcontainers.utility.DockerImageName
 
 /** An S3-compatible object store for tests, with the Hadoop S3A settings to reach it. */
+@com.bitsofbigdata.sparky.Experimental
 trait S3TestStore {
   def endpoint: String
   def region: String
@@ -39,6 +40,7 @@ trait S3TestStore {
  * (`garage server --single-node --default-bucket`): a ready layout, one access key and one bucket,
  * up in about a second. Data lives inside the container (no volumes).
  */
+@com.bitsofbigdata.sparky.InternalApi
 class GarageContainer(image: String = GarageContainer.DefaultImage, val bucket: String = "test")
     extends GenericContainer[GarageContainer](DockerImageName.parse(image)) with S3TestStore {
 
@@ -57,6 +59,7 @@ class GarageContainer(image: String = GarageContainer.DefaultImage, val bucket: 
   def endpoint: String = s"http://$getHost:${getMappedPort(GarageContainer.S3Port)}"
 }
 
+@com.bitsofbigdata.sparky.InternalApi
 object GarageContainer {
   val DefaultImage = "dxflrs/garage:v2.4.1"
   val S3Port: Integer = 3900

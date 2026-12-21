@@ -143,7 +143,7 @@ def isolatedSuites(names: String*) = Test / testGrouping := {
 }
 
 // API (SparkySession, SparkyProfiles, SparkyExtensions), profiles, plan rules, inline engine,
-// ServiceLoader activation. kafka-clients only for the SparkyKafka interface (implemented by sparky-kafka).
+// ServiceLoader activation. kafka-clients only for the KafkaBroker interface (implemented by sparky-kafka).
 lazy val sparkyCore = (project in file("sparky-core"))
   .settings(
     commonSettings,
@@ -176,8 +176,7 @@ lazy val sparkyIceberg = (project in file("sparky-libs/iceberg"))
     isolatedSuites("IcebergOptimizationsSpec")
   )
 
-// SparkyExtensions.InMemoryKafka: in-memory Kafka (Producer, Consumer, Admin on one in-JVM store),
-// plus Spark's format("kafka") on it when kafka.bootstrap.servers names an in-memory broker.
+// Real Kafka connector tuning and native Docker broker helpers.
 // The clients need no Spark; everything is the consumer's (Provided).
 lazy val sparkyKafka = (project in file("sparky-libs/kafka"))
   .dependsOn(sparkyCore)
@@ -205,12 +204,14 @@ lazy val sparkyTestkit = (project in file("sparky-testkit"))
     commonSettings,
     publishedModule,
     name := "sparky-testkit",
+    isolatedSuites("SparkyTestContextSpec"),
     libraryDependencies ++= Seq(
       sparkSql % Provided,
       delta % Provided,
       kafkaClients % Provided,
       hadoopAws % Provided,
       testcontainers % Provided,
+      testcontainersKafka % Test,
       junitApi % Provided,
       "com.github.sbt.junit" % "jupiter-interface" % JupiterKeys.jupiterVersion.value % Test
     ),

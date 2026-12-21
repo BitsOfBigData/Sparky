@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory
  * `SparkSession.builder().getOrCreate()` itself, create the Sparky session first so Spark returns
  * the existing session.
  */
+@com.bitsofbigdata.sparky.Stable
 object SparkySession {
 
   private val log = LoggerFactory.getLogger(getClass)
@@ -69,6 +70,7 @@ object SparkySession {
       finally s.close()
     }
 
+  @com.bitsofbigdata.sparky.Stable
   final class Builder private[SparkySession] {
     private var explicitProfile: Option[Profile] = None
     private var appName                          = "sparky"
