@@ -18,7 +18,7 @@ lazy val sparkyVersion         = "0.2.0-SNAPSHOT"
 lazy val testcontainersVersion = "2.0.5"
 
 // Spark needs these opens on JDK 17+.
-lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx2g") ++
+lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "2g")) ++
   Seq(
     "java.lang", "java.lang.invoke", "java.lang.reflect", "java.io", "java.net", "java.nio",
     "java.util", "java.util.concurrent", "java.util.concurrent.atomic", "jdk.internal.ref",
@@ -69,7 +69,7 @@ lazy val parallelTests = !sys.env.get("IOT_HUB_PARALLEL").contains("false")
 
 lazy val forkedTestSettings = Seq(
   fork               := true,
-  javaOptions       ++= sparkJvmOptions ++ (if (parallelTests) Seq("-Xmx6g") else Nil),
+  javaOptions       ++= sparkJvmOptions ++ (if (parallelTests) Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "6g")) else Nil),
   javaHome           := sparkJavaHome,
   parallelExecution  := parallelTests,
   testForkedParallel := parallelTests

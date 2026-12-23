@@ -77,7 +77,7 @@ lazy val junitApi            = "org.junit.jupiter"  %  "junit-jupiter-api" % jun
 lazy val kafkaClients        = "org.apache.kafka"   %  "kafka-clients" % kafkaVersion
 
 // Spark needs these opens on JDK 17+.
-lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx2g") ++
+lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "2g")) ++
   Seq(
     "java.lang", "java.lang.invoke", "java.lang.reflect", "java.io", "java.net", "java.nio",
     "java.util", "java.util.concurrent", "java.util.concurrent.atomic", "jdk.internal.ref",

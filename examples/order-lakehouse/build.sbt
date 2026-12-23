@@ -19,7 +19,7 @@ lazy val icebergVersion = "1.13.0-SNAPSHOT"
 lazy val sparkyVersion  = "0.2.0-SNAPSHOT"
 
 // Spark needs these opens on JDK 17+.
-lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx2g") ++
+lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "2g")) ++
   Seq(
     "java.lang", "java.lang.invoke", "java.lang.reflect", "java.io", "java.net", "java.nio",
     "java.util", "java.util.concurrent", "java.util.concurrent.atomic", "jdk.internal.ref",
@@ -66,7 +66,7 @@ lazy val root = (project in file("."))
     run / javaHome      := sparkJavaHome,
     run / connectInput  := false,
     Test / fork               := true,
-    Test / javaOptions       ++= sparkJvmOptions ++ (if (parallelTests) Seq("-Xmx4g") else Nil) ++ profileOptions,
+    Test / javaOptions       ++= sparkJvmOptions ++ (if (parallelTests) Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "4g")) else Nil) ++ profileOptions,
     Test / javaHome           := sparkJavaHome,
     Test / parallelExecution  := parallelTests,
     Test / testForkedParallel := parallelTests
