@@ -1,6 +1,6 @@
 ThisBuild / organization := "com.bitsofbigdata"
 // Releases set SPARKY_VERSION (CI, from the release branch release/<version>).
-ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.2.0-SNAPSHOT")
+ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.2.0")
 // Jar-only classpaths: class-data-sharing (AppCDS) archives cannot include classes from directories.
 ThisBuild / exportJars   := true
 

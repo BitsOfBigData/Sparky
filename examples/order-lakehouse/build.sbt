@@ -16,7 +16,7 @@ ThisBuild / resolvers += "Apache Snapshots" at "https://repository.apache.org/co
 
 lazy val sparkVersion   = "4.2.0"
 lazy val icebergVersion = "1.13.0-SNAPSHOT"
-lazy val sparkyVersion  = "0.2.0-SNAPSHOT"
+lazy val sparkyVersion  = "0.2.0"
 
 // Spark needs these opens on JDK 17+.
 lazy val sparkJvmOptions: Seq[String] = Seq("-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "2g")) ++

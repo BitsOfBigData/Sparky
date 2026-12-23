@@ -11,7 +11,7 @@ lazy val sparkyKafkaSources = ProjectRef(file("../.."), "sparkyKafka")
 ThisBuild / resolvers += Resolver.mavenLocal
 
 lazy val sparkVersion          = "4.2.0"
-lazy val sparkyVersion         = "0.2.0-SNAPSHOT"
+lazy val sparkyVersion         = "0.2.0"
 lazy val testcontainersVersion = "2.0.5"
 
 // Spark needs these opens on JDK 17+.

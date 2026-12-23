@@ -10,6 +10,23 @@ nano-spark (one code base, one API).
 | Apache Iceberg | 1.12.0 (Spark 3.5–4.1, Maven Central), 1.13.0-SNAPSHOT (Spark 4.2, Apache Snapshots) |
 | Build | sbt 1.13, JDK 21 for forked tests/runs (`-Dspark.line=3.5\|4.0\|4.1\|4.2`) |
 
+## Sparky 0.2.0
+
+For Spark 4.2 with Scala 2.13, add the following test dependency. Replace `4.2`
+with your Spark minor version for 3.5, 4.0 or 4.1.
+
+```scala
+libraryDependencies += "com.bitsofbigdata" %% "sparky-all-spark_4.2" % "0.2.0" % Test
+```
+
+- **Kafka migration.** The in-memory broker has been removed. Start native Kafka
+  with `SparkyExtensions.dockerKafka().start()` or use `.connect(bootstrapServers)`
+  with a dedicated test broker.
+- **Test isolation.** The experimental `SparkyTestContext` shares a Spark context
+  while giving each test its own session, paths, schema and scoped Kafka helpers.
+- **API status.** JVM annotations distinguish stable entry points such as
+  `SparkySession` and `SparkyProfiles` from experimental APIs and internal code.
+
 ## Usage
 
 ```scala
