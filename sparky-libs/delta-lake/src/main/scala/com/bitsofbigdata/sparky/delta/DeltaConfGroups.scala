@@ -52,6 +52,26 @@ object DeltaConfGroups {
     )
   )
 
+  /** Tables one test is assumed to use at a time; see [[tableCacheSize]]. */
+  val TablesPerTest = 10
+
+  /** Never fewer tables than this: suites that run one test at a time also return to tables of earlier tests. */
+  val MinCachedTables = 100
+
+  /** Delta tables kept open: [[TablesPerTest]] for each test that can run in parallel (one per processor), at least [[MinCachedTables]]. */
+  def tableCacheSize(processors: Int): Int = math.max(MinCachedTables, TablesPerTest * processors)
+
+  /**
+   * Delta keeps up to 10,000 opened tables in a JVM-wide cache, and each entry holds on to its
+   * session, plans and RDDs (about 1.6 MiB in examples/iot-hub), so suites that create tables per
+   * test grow with every test. Delta drops the least recently used table beyond this size; opening
+   * it again reads its log again. Delta reads the setting once per JVM, with the first table.
+   */
+  val tableCache: ConfGroup = ConfGroup(
+    "delta-table-cache",
+    Map(P + "delta.log.cacheSize" -> tableCacheSize(Runtime.getRuntime.availableProcessors()).toString)
+  )
+
   /**
    * Write-path extras. Optimized writes add their own shuffle outside the planner; checkpoints
    * every 10 commits add a job plus log cleanup (stored as a table-property default, so tables
@@ -73,6 +93,12 @@ object DeltaConfGroups {
   val driverState: ConfGroup = ConfGroup(
     "delta-driver-state",
     Map(org.apache.spark.sql.delta.sparky.DriverStateReadRule.Enabled -> "true")
+  )
+
+  /** Answers "was this `txnAppId`/`txnVersion` already written?" for appends without Spark queries. */
+  val driverTxn: ConfGroup = ConfGroup(
+    "delta-driver-txn",
+    Map(org.apache.spark.sql.delta.sparky.DriverTxnWrite.Enabled -> "true")
   )
 
   /**
@@ -108,10 +134,10 @@ object DeltaConfGroups {
   )
 
   /** Every profile: semantics-preserving settings. */
-  val semanticsPreserving: Seq[ConfGroup] = Seq(verification, state, write)
+  val semanticsPreserving: Seq[ConfGroup] = Seq(verification, state, tableCache, write)
 
   /** Profile `patchedEngine` adds these: Delta internals replaced. */
-  val patchedEngineOnly: Seq[ConfGroup] = Seq(sparkyExtensions, driverState, inMemoryDml, leanWrites)
+  val patchedEngineOnly: Seq[ConfGroup] = Seq(sparkyExtensions, driverState, driverTxn, inMemoryDml, leanWrites)
 
   /** The component's groups for a profile level. */
   def forLevel(patchedEngine: Boolean): Seq[ConfGroup] =

@@ -1,7 +1,7 @@
 package com.bitsofbigdata.sparky.delta
 
 import org.apache.spark.sql.SparkSessionExtensions
-import org.apache.spark.sql.delta.sparky.{DriverStateReadRule, InMemoryDmlStrategy}
+import org.apache.spark.sql.delta.sparky.{DriverStateReadRule, DriverTxnSinkRule, InMemoryDmlStrategy}
 
 /**
  * Session extensions of nano-delta (register next to Delta's own:
@@ -12,6 +12,7 @@ import org.apache.spark.sql.delta.sparky.{DriverStateReadRule, InMemoryDmlStrate
 class SparkyDeltaExtensions extends (SparkSessionExtensions => Unit) {
   override def apply(extensions: SparkSessionExtensions): Unit = {
     extensions.injectOptimizerRule(session => new DriverStateReadRule(session))
+    extensions.injectPostHocResolutionRule(session => DriverTxnSinkRule(session))
     extensions.injectPlannerStrategy(session => InMemoryDmlStrategy(session))
   }
 }

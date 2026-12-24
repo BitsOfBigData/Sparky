@@ -21,15 +21,41 @@ object SparkyFastSessionStateInstaller {
       return
     }
     val current = session.sessionState
-    if (current.analyzer.isInstanceOf[SparkyFastAnalyzer]) return
+    if (withoutLateInstall(current.analyzer).isInstanceOf[SparkyFastAnalyzer]) return
 
     val custom = new SparkyFastSessionStateBuilder(session, None) {
       override lazy val conf: SQLConf = current.conf
     }.build()
+    replaceState(session, custom)
+  }
+
+  private def replaceState(session: SparkSession, state: SessionState): Unit = {
     val field = classOf[SparkSession].getDeclaredField("sessionState")
     field.setAccessible(true)
-    field.set(session, custom)
+    field.set(session, state)
   }
+
+  // Set while Sparky itself asks for a stock analyzer, which calls installLate through its rules.
+  private val building = new ThreadLocal[java.lang.Boolean]
+
+  private[internal] def withoutLateInstall[T](body: => T): T = {
+    val outer = building.get()
+    building.set(true)
+    try body finally building.set(outer)
+  }
+
+  /**
+   * For sessions from `newSession()`, which Spark gives a stock state. `SparkySession` injects a
+   * resolution rule whose builder calls this when the stock analyzer is first built. The new state
+   * shares everything with the stock one (settings, functions, catalogs, temporary views) except
+   * the analyzer and the optimizer.
+   */
+  def installLate(session: SparkSession): Unit =
+    if (building.get() == null &&
+        session.sparkContext.conf.get("spark.sql.catalogImplementation", "in-memory") == "in-memory" &&
+        SparkyConf.fastRuleExecEnabled(session.sessionState.conf)) {
+      replaceState(session, new SparkyLateSessionStateBuilder(session, session.sessionState).build())
+    }
 
   private[internal] lazy val existingConfTL: ThreadLocal[SQLConf] = {
     val m = SQLConf.getClass.getDeclaredMethod("existingConf")
@@ -55,6 +81,8 @@ private[internal] class SparkyFastSessionStateBuilder(
 
   override protected def newBuilder: NewBuilder = new SparkyFastSessionStateBuilder(_, _)
 
+  protected def baseAnalyzer: Analyzer = SparkyFastSessionStateInstaller.withoutLateInstall(super.analyzer)
+
   private def runWithConf[T](sqlConf: SQLConf)(thunk: => T): T =
     SparkyFastSessionStateInstaller.getExistingConfIfSet match {
       case Some(outer) if outer ne sqlConf => thunk
@@ -62,7 +90,7 @@ private[internal] class SparkyFastSessionStateBuilder(
     }
 
   override protected def analyzer: Analyzer = {
-    val base = super.analyzer
+    val base = baseAnalyzer
     val sqlConf = conf
 
     new Analyzer(catalogManager) with SparkyFastAnalyzer {
@@ -117,4 +145,30 @@ private[internal] class SparkyFastSessionStateBuilder(
       }
     }
   }
+}
+
+/** The state of a `newSession()`: the parts of `existing`, with Sparky's analyzer and optimizer. */
+private[internal] final class SparkyLateSessionStateBuilder(session: SparkSession, existing: SessionState)
+  extends SparkyFastSessionStateBuilder(session, Some(existing)) {
+
+  override protected lazy val conf: SQLConf = existing.conf
+  override protected lazy val experimentalMethods = existing.experimentalMethods
+  override protected lazy val functionRegistry = existing.functionRegistry
+  override protected lazy val tableFunctionRegistry = existing.tableFunctionRegistry
+  override protected lazy val catalog = existing.catalog
+  override protected lazy val sqlParser = existing.sqlParser
+  override protected lazy val resourceLoader = existing.resourceLoader
+  override protected lazy val dataSourceManager = existing.dataSourceManager
+  override protected lazy val catalogManager = existing.catalogManager
+  override protected def udfRegistration = existing.udfRegistration
+  override protected def udtfRegistration = existing.udtfRegistration
+  override protected def planner = existing.planner
+  override protected def streamingQueryManager = existing.streamingQueryManager
+  override protected def listenerManager = existing.listenerManager
+  override protected def columnarRules = existing.columnarRules
+  override protected def adaptiveRulesHolder = existing.adaptiveRulesHolder
+  override protected def planNormalizationRules = existing.planNormalizationRules
+  override protected def dataSourceRegistration = existing.dataSourceRegistration
+  override protected def artifactManager = existing.artifactManager
+  override protected def baseAnalyzer: Analyzer = existing.analyzer
 }

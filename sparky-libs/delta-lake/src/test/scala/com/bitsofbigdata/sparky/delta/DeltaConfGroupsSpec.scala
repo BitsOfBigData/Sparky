@@ -42,8 +42,8 @@ class DeltaConfGroupsSpec extends AnyFunSuite {
   }
 
   test("DELTA_LAKE adds the semantics-preserving groups to every profile, Delta internals only to patchedEngine") {
-    val names = Seq("delta-wiring", "delta-verification", "delta-state", "delta-write")
-    val patched = Seq("delta-sparky-extensions", "delta-driver-state", "delta-in-memory-dml", "delta-lean-writes")
+    val names = Seq("delta-wiring", "delta-verification", "delta-state", "delta-table-cache", "delta-write")
+    val patched = Seq("delta-sparky-extensions", "delta-driver-state", "delta-driver-txn", "delta-in-memory-dml", "delta-lean-writes")
     for (p <- Seq(SparkyProfiles.singleNodeConfig(SparkyComponents.DELTA_LAKE), SparkyProfiles.planRewrites(SparkyComponents.DELTA_LAKE))) {
       assert(names.forall(p.groupNames.contains), p)
       assert(!patched.exists(p.groupNames.contains), p)

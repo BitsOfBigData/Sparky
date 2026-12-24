@@ -162,7 +162,7 @@ lazy val sparkyDeltaLake = (project in file("sparky-libs/delta-lake"))
     publishedModule,
     name := "sparky-delta-lake",
     libraryDependencies ++= Seq(sparkSql % Provided, delta % Provided),
-    isolatedSuites("DeltaBugfixesSpec")
+    isolatedSuites("DeltaBugfixesSpec", "DeltaTableCacheSpec", "DriverTxnWriteSpec")
   )
 
 // Component ICEBERG.

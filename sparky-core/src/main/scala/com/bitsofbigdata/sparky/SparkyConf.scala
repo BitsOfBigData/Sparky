@@ -31,7 +31,7 @@ object SparkyConf {
   val PythonLocalRelationMaxRows  = "spark.sparky.python.localRelation.maxRows"
   /** Maximum pickled byte size for PySpark `createDataFrame` → `LocalRelation` fast-path; default `4194304` (4 MiB). */
   val PythonLocalRelationMaxBytes = "spark.sparky.python.localRelation.maxBytes"
-  /** Metrics-free `RuleExecutor` loop for Analyzer and Optimizer (`patchedEngine`); default `false`. */
+  /** Metrics-free `RuleExecutor` loop for Analyzer and Optimizer (`planRewrites` and above), also in `newSession()`; default `false`. */
   val FastRuleExecEnabled         = "spark.sparky.fastRuleExec.enabled"
 
   def singleStageEnabled(conf: SQLConf): Boolean =

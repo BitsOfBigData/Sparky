@@ -239,6 +239,37 @@ package com.bitsofbigdata.sparky {
         val fresh = s.newSession()
         val freshRows = fresh.range(5).filter(col("id") % 2 === 0).select((col("id") * 10).alias("x")).collect().map(_.getLong(0)).toSeq
         assert(freshRows == Seq(0L, 20L, 40L))
+        assert(SparkyFastSessionStateInstaller.isInstalled(fresh))
+        val freshBefore = metricRuns()
+        fresh.range(5).filter(col("id") % 2 === 0).collect()
+        assert(metricRuns() == freshBefore, "newSession() should run fast-rule-exec")
+
+        // 5. what was set before the first query stays, and sessions stay separate
+        val mine = s.newSession()
+        val other = s.newSession()
+        val conf = mine.conf // the caller may keep the settings object
+        conf.set("my.early", "1")
+        mine.udf.register("plus1", (i: Int) => i + 1)
+        mine.range(3).createOrReplaceTempView("v")
+        mine.sql("create database if not exists d1")
+        mine.sql("use d1")
+        assert(mine.sql("select sum(plus1(cast(id as int))) from v").head().getLong(0) == 6)
+        assert(SparkyFastSessionStateInstaller.isInstalled(mine))
+        conf.set("spark.sql.session.timeZone", "Asia/Tokyo")
+        assert(mine.sql("select current_timezone(), current_database()").head().toSeq == Seq("Asia/Tokyo", "d1"))
+        assert(mine.conf.get("my.early") == "1" && mine.sql("set my.early").head().getString(1) == "1")
+        assert(other.sql("select current_database()").head().getString(0) == "default")
+        assert(other.conf.getOption("my.early").isEmpty && !other.catalog.tableExists("v"))
+        intercept[org.apache.spark.sql.AnalysisException](other.sql("select plus1(1)").collect())
+        val freshClone = FastRuleExecSessionBridge.cloneSession(mine)
+        assert(freshClone.sql("select sum(plus1(cast(id as int))) from v").head().getLong(0) == 6)
+        freshClone.conf.set("my.early", "2")
+        assert(mine.conf.get("my.early") == "1")
+
+        // 6. switched off before its first query, a session keeps Spark's own state
+        val off = s.newSession()
+        off.conf.set(SparkyConf.FastRuleExecEnabled, "false")
+        assert(off.range(3).count() == 3 && !SparkyFastSessionStateInstaller.isInstalled(off))
       } finally {
         s.stop()
       }

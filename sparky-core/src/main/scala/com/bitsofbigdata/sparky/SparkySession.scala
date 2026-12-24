@@ -166,6 +166,12 @@ object SparkySession {
         // Sparky registers its own extensions explicitly here so plain SparkSession.builder() stays untouched.
         if (profile.level != ProfileLevel.STOCK) {
           b.withExtensions(ext => new SparkyExtensions().apply(ext))
+          // Sessions from newSession() start with a stock state; see installLate.
+          b.withExtensions(_.injectResolutionRule { session =>
+            org.apache.spark.sql.sparky.SparkSessionCompat.asClassic(session)
+              .foreach(org.apache.spark.sql.internal.SparkyFastSessionStateInstaller.installLate)
+            NoopRule
+          })
         }
         b.withExtensions(ComponentSupport.registerAllAlwaysOnExtensions)
         extensionsCallbacks.foreach(b.withExtensions)
@@ -221,4 +227,8 @@ object SparkySession {
       case Some(p) => p
     }
   }
+}
+
+private object NoopRule extends org.apache.spark.sql.catalyst.rules.Rule[org.apache.spark.sql.catalyst.plans.logical.LogicalPlan] {
+  override def apply(plan: org.apache.spark.sql.catalyst.plans.logical.LogicalPlan): org.apache.spark.sql.catalyst.plans.logical.LogicalPlan = plan
 }
