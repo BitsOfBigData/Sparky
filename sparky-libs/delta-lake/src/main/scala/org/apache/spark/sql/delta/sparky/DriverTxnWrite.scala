@@ -51,7 +51,7 @@ class DriverTxnWrite(
 
 @com.bitsofbigdata.sparky.InternalApi
 object DriverTxnWrite {
-  val Enabled = "spark.sparky.delta.driverTxn.enabled"
+  val Enabled = com.bitsofbigdata.sparky.SparkyOptions.DELTA_DRIVER_TXN_ENABLED
 
   /** Checks answered here (tests). */
   val answered = new AtomicLong()

@@ -22,17 +22,17 @@ import types
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Optional, Tuple, Union
 
-from pyspark.errors import PySparkTypeError, PySparkValueError
+from pyspark.errors import PySparkValueError
 from pyspark.serializers import pickle_protocol
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import (
     DataType,
     StructType,
-    VariantVal,
     _create_converter,
     _make_type_verifier,
 )
-from pyspark.sql.utils import is_remote_only
+
+from ._compat import RDD, VariantVal, schema_type_error
 
 LOCAL_RELATION_ENABLED_CONF = "spark.sparky.python.localRelation.enabled"
 LOCAL_RELATION_MAX_ROWS_CONF = "spark.sparky.python.localRelation.maxRows"
@@ -119,7 +119,7 @@ def _convert_local_to_internal(
     else:
         prepared = rows
 
-    if any(isinstance(d, VariantVal) for d in prepared):
+    if VariantVal is not None and any(isinstance(d, VariantVal) for d in prepared):
         raise PySparkValueError("Rows cannot be of type VariantVal")
 
     if effective_schema is None or isinstance(effective_schema, (list, tuple)):
@@ -135,14 +135,7 @@ def _convert_local_to_internal(
         converter = _create_converter(struct)
         tupled_data = map(converter, prepared)
     else:
-        raise PySparkTypeError(
-            errorClass="NOT_EXPECTED_TYPE",
-            messageParameters={
-                "arg_name": "schema",
-                "expected_type": "list, None or StructType",
-                "arg_type": type(effective_schema).__name__,
-            },
-        )
+        raise schema_type_error(effective_schema)
 
     internal_data = [struct.toInternal(row) for row in tupled_data]
     return internal_data, struct
@@ -167,11 +160,8 @@ def install_local_relation_hook(spark: SparkSession) -> None:
         if not _is_enabled(self):
             return original_create_dataframe(data, schema, samplingRatio, verifySchema)
 
-        if not is_remote_only():
-            from pyspark.core.rdd import RDD
-
-            if isinstance(data, RDD):
-                return original_create_dataframe(data, schema, samplingRatio, verifySchema)
+        if isinstance(data, RDD):
+            return original_create_dataframe(data, schema, samplingRatio, verifySchema)
 
         max_rows = _int_conf(self, LOCAL_RELATION_MAX_ROWS_CONF, DEFAULT_MAX_ROWS)
         max_bytes = _int_conf(self, LOCAL_RELATION_MAX_BYTES_CONF, DEFAULT_MAX_BYTES)

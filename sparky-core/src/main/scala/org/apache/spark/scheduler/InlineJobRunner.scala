@@ -1,5 +1,7 @@
 package org.apache.spark.scheduler
 
+import java.io.{ByteArrayOutputStream, NotSerializableException, ObjectOutputStream}
+import java.nio.ByteBuffer
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -12,7 +14,10 @@ import org.apache.spark.{Dependency, ShuffleDependency, SparkContext, SparkEnv, 
 import org.apache.spark.executor.TaskMetrics
 import org.apache.spark.memory.{MemoryMode, TaskMemoryManager}
 import org.apache.spark.rdd.{InputFileBlockHolder, RDD}
-import org.apache.spark.util.Utils
+import org.apache.spark.serializer.SerializationDebugger
+import org.apache.spark.sql.execution.UnsafeExternalRowSorter
+import org.apache.spark.sql.internal.SQLConf
+import org.apache.spark.util.{AccumulatorContext, AccumulatorV2, Utils}
 
 /** Posted on the listener bus for every job Sparky ran inline (no SparkListenerJobStart/End for them). */
 @com.bitsofbigdata.sparky.InternalApi
@@ -21,7 +26,7 @@ case class InlineJob(jobId: Int, stageId: Int, numTasks: Int, durationNs: Long, 
 
 /**
  * Runs a result job on the calling thread, one partition after the other, instead of submitting it
- * to the DAGScheduler: no job/stage/task-set bookkeeping, no closure serialization, no task
+ * to the DAGScheduler: no job/stage/task-set bookkeeping, closures copied only on request, no task
  * scheduling, no result serialization. What a task needs from its environment is set up as the
  * executor does it (`Task.run`): a `TaskContextImpl` with the job's local properties, a task memory
  * manager, block-manager task registration, the output commit coordinator's stage state,
@@ -67,8 +72,11 @@ object InlineJobRunner {
       rdd: RDD[T],
       func: (TaskContext, Iterator[T]) => U,
       partitions: Seq[Int],
-      resultHandler: (Int, U) => Unit): Unit = {
+      resultHandler: (Int, U) => Unit,
+      copyClosures: Boolean = false): Unit = {
     val env = SparkEnv.get
+    // Once per job, before anything runs; deserialized once per task, as the DAGScheduler does it.
+    val task = if (copyClosures) serialize(rdd, func) else null
     val dag = sc.dagScheduler
     val jobId = dag.nextJobId.getAndIncrement()
     val stageId = InlineStageIds.next(dag)
@@ -82,7 +90,7 @@ object InlineJobRunner {
       checkCancelledBeforeStart(properties, stageId)
       partitions.zipWithIndex.foreach { case (p, index) =>
         val value =
-          try runTask(env, rdd, func, p, jobId, stageId, rdd.partitions.length, properties)
+          try runTask(env, rdd, func, task, p, jobId, stageId, rdd.partitions.length, properties)
           catch { case NonFatal(e) => throw jobFailure(e, stageId) }
         resultHandler(index, value)
       }
@@ -93,6 +101,44 @@ object InlineJobRunner {
     }
     rdd.doCheckpoint()
   }
+
+  /**
+   * As `closureSerializer` does it, but aware of what inline tasks without copies leave in the driver's
+   * objects: sorters in `SortExec` (not serializable, every task creates its own) and the `SQLConf` of
+   * `SQLExecutionRDD` (serialized without its settings).
+   */
+  private def serialize(rdd: RDD[_], func: AnyRef): ByteBuffer = {
+    val task = (rdd, func)
+    val bytes = new ByteArrayOutputStream()
+    val out = new ObjectOutputStream(bytes) {
+      enableReplaceObject(true)
+      override def replaceObject(o: AnyRef): AnyRef = o match {
+        case _: UnsafeExternalRowSorter => null
+        case conf: SQLConf              => new ConfCopy(conf.getAllConfs.toArray)
+        case _                          => o
+      }
+    }
+    try { out.writeObject(task); out.close() }
+    catch { case e: NotSerializableException =>
+      throw new SparkException("Task not serializable", SerializationDebugger.improveException(task, e)) }
+    ByteBuffer.wrap(bytes.toByteArray)
+  }
+
+  private final class ConfCopy(settings: Array[(String, String)]) extends Serializable {
+    private def readResolve(): AnyRef = {
+      val conf = new SQLConf()
+      settings.foreach { case (k, v) => conf.setConfString(k, v) }
+      conf
+    }
+  }
+
+  /** Adds the task's accumulator values to the driver's, like `DAGScheduler.updateAccumulators`. */
+  private def mergeAccumulators(context: TaskContextImpl, failed: Boolean): Unit =
+    context.taskMetrics._externalAccums.foreach { acc =>
+      if (!acc.isZero && (!failed || acc.countFailedValues)) {
+        AccumulatorContext.get(acc.id).foreach(_.asInstanceOf[AccumulatorV2[Any, Any]].merge(acc.asInstanceOf[AccumulatorV2[Any, Any]]))
+      }
+    }
 
   private def checkCancelledBeforeStart(properties: Properties, stageId: Int): Unit = {
     val group = properties.getProperty(SparkContext.SPARK_JOB_GROUP_ID)
@@ -109,6 +155,7 @@ object InlineJobRunner {
       env: SparkEnv,
       rdd: RDD[T],
       func: (TaskContext, Iterator[T]) => U,
+      task: ByteBuffer,
       partition: Int,
       jobId: Int,
       stageId: Int,
@@ -133,15 +180,27 @@ object InlineJobRunner {
       TaskContext.setTaskContext(context)
       try {
         context.killTaskIfInterrupted()
-        val r = func(context, rdd.iterator(rdd.partitions(partition), context))
-        context.markTaskCompleted(None)
-        r
+        val split = rdd.partitions(partition)
+        if (task == null) {
+          val r = func(context, rdd.iterator(split, context))
+          context.markTaskCompleted(None)
+          r
+        } else {
+          // Accumulators register themselves with the TaskContext when they are deserialized.
+          val (taskRdd, taskFunc) = env.closureSerializer.newInstance()
+            .deserialize[(RDD[T], (TaskContext, Iterator[T]) => U)](task.duplicate(), Utils.getContextOrSparkClassLoader)
+          val r = taskFunc(context, taskRdd.iterator(split, context))
+          context.markTaskCompleted(None)
+          mergeAccumulators(context, failed = false)
+          r
+        }
       } catch {
         case t: Throwable =>
           try context.markTaskFailed(t)
           catch { case NonFatal(e) => t.addSuppressed(e) }
           try context.markTaskCompleted(Some(t))
           catch { case NonFatal(e) => t.addSuppressed(e) }
+          if (task != null) mergeAccumulators(context, failed = true)
           throw t
       }
     } finally {

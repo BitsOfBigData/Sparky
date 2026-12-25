@@ -20,7 +20,7 @@ import org.apache.spark.sql.functions.col
  */
 private[sparky] object InMemoryRewrite {
 
-  val MaxBytes = "spark.sparky.delta.inMemoryDml.maxBytes"
+  val MaxBytes = com.bitsofbigdata.sparky.SparkyOptions.DELTA_IN_MEMORY_DML_MAX_BYTES
 
   def maxBytes(spark: SparkSession): Long =
     spark.sessionState.conf.getConfString(MaxBytes, (64L * 1024 * 1024).toString).toLong

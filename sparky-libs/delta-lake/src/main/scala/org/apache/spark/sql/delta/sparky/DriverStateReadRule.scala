@@ -41,7 +41,7 @@ class DriverStateReadRule(session: SparkSession) extends Rule[LogicalPlan] {
 
 @com.bitsofbigdata.sparky.InternalApi
 object DriverStateReadRule extends Logging {
-  val Enabled = "spark.sparky.delta.driverState.enabled"
+  val Enabled = com.bitsofbigdata.sparky.SparkyOptions.DELTA_DRIVER_STATE_ENABLED
 
   def enabled(session: SparkSession): Boolean =
     session.sessionState.conf.getConfString(Enabled, "false").toBoolean

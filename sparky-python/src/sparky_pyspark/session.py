@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from pyspark import SparkConf
-from pyspark.core.context import SparkContext
 from pyspark.sql import SparkSession
 
+from ._compat import SparkContext
 from ._jars import (
     delta_maven_coordinate,
     iceberg_maven_coordinate,

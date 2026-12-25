@@ -60,7 +60,7 @@ class RealKafkaTuningSpec extends AnyFunSuite {
     assert(tunedRead("KAFKA.FETCH.MAX.WAIT.MS") == "250")
     assert(!tunedRead.contains("kafka.fetch.max.wait.ms"))
     assert(tunedRead("fetchOffset.retryIntervalMs") == "50")
-    assert(tunedRead("fetchOffset.numRetries") == "10")
+    assert(tunedRead("fetchOffset.numRetries") == "60")
     assert(tunedRead("kafka.retry.backoff.ms") == "10")
     // Fixed point on second pass
     assert(RealKafkaOptions.tuneReadOptions(tunedRead, conf).isEmpty)
@@ -82,6 +82,24 @@ class RealKafkaTuningSpec extends AnyFunSuite {
     val idemWrite = Map("kafka.bootstrap.servers" -> "localhost:9092", "kafka.enable.idempotence" -> "true")
     val tunedIdem = RealKafkaOptions.tuneWriteOptions(idemWrite, conf).getOrElse(fail("expected fast write defaults"))
     assert(!tunedIdem.contains("kafka.acks"))
+  }
+
+  test("offset retries wait as long as Spark's, and are left alone if the caller sets either option") {
+    import scala.jdk.CollectionConverters._
+    import org.apache.spark.sql.util.CaseInsensitiveStringMap
+    val conf = new SQLConf()
+    conf.setConfString(KafkaConfGroups.FastOptionsEnabled, "true")
+    val retries = RealKafkaOptions.OffsetRetryDefaults.toMap
+    assert(retries("fetchOffset.numRetries").toLong * retries("fetchOffset.retryIntervalMs").toLong == 3 * 1000L)
+
+    for (own <- Seq("fetchOffset.retryIntervalMs" -> "1000", "fetchOffset.numRetries" -> "3", "FETCHOFFSET.NUMRETRIES" -> "3")) {
+      val options = Map("subscribe" -> "events", own)
+      val batch = RealKafkaOptions.tuneReadOptions(options, conf).getOrElse(fail("expected read defaults"))
+      assert(batch("kafka.fetch.max.wait.ms") == "10")
+      assert(batch.filter(_._1.toLowerCase(java.util.Locale.ROOT).startsWith("fetchoffset.")) == Map(own))
+      val stream = RealKafkaOptions.tuneReadOptions(new CaseInsensitiveStringMap(options.asJava), conf).getOrElse(fail("expected read defaults"))
+      assert(stream.asScala.toMap.filter(_._1.startsWith("fetchoffset.")) == Map(own._1.toLowerCase(java.util.Locale.ROOT) -> own._2))
+    }
   }
 
   test("RealKafkaRule tunes real-broker streaming reads without affecting inert sessions") {

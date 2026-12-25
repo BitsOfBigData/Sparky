@@ -8,8 +8,10 @@ import com.bitsofbigdata.sparky.ConfGroup
  * Tune Spark reads and writes against a Kafka broker:
  *
  *  - [[semanticsPreserving]] (every non-stock profile): disables background cache evictor threads and
- *    injects fast test-oriented defaults (`fetch.max.wait.ms=10`, `fetchOffset.retryIntervalMs=50`,
- *    `retry.backoff.ms=10`, `linger.ms=0`) whenever not explicitly set by the user.
+ *    injects fast test-oriented defaults (`fetch.max.wait.ms=10`, `retry.backoff.ms=10`, `linger.ms=0`)
+ *    whenever not explicitly set by the user. Offsets are retried 60 times every 50 ms instead of 3 times
+ *    every 1000 ms (the same total wait) if the user set neither `fetchOffset.numRetries` nor
+ *    `fetchOffset.retryIntervalMs`.
  *  - [[patchedEngineOnly]] (`patchedEngine`): pools real driver `AdminClient` and executor
  *    `KafkaConsumer` instances across queries/tests (eliminating per-query connection churn) and
  *    sets lean producer defaults (`acks=1`, `enable.idempotence=false`).
@@ -18,11 +20,11 @@ import com.bitsofbigdata.sparky.ConfGroup
 object KafkaConfGroups {
 
   /** Inject fast client/connector defaults into real `format("kafka")` sources and sinks. */
-  val FastOptionsEnabled   = "spark.sparky.kafka.fastOptions.enabled"
+  val FastOptionsEnabled   = com.bitsofbigdata.sparky.SparkyOptions.KAFKA_FAST_OPTIONS_ENABLED
   /** Pool real driver `AdminClient` and executor `KafkaConsumer` instances across queries. */
-  val PooledClientsEnabled = "spark.sparky.kafka.pooledClients.enabled"
+  val PooledClientsEnabled = com.bitsofbigdata.sparky.SparkyOptions.KAFKA_POOLED_CLIENTS_ENABLED
   /** Set lean single-broker producer defaults (`acks=1`, `enable.idempotence=false`) when unset. */
-  val LeanProducerEnabled  = "spark.sparky.kafka.leanProducer.enabled"
+  val LeanProducerEnabled  = com.bitsofbigdata.sparky.SparkyOptions.KAFKA_LEAN_PRODUCER_ENABLED
 
   /** Disable idle pool-evictor daemon threads in short-lived test JVMs. */
   val poolEvictors: ConfGroup = ConfGroup(

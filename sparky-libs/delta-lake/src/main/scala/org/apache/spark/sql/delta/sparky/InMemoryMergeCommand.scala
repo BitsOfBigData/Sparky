@@ -328,7 +328,7 @@ case class InMemoryMergeCommand(
 
 @com.bitsofbigdata.sparky.InternalApi
 object InMemoryMergeCommand {
-  val Enabled  = "spark.sparky.delta.inMemoryDml.enabled"
+  val Enabled  = com.bitsofbigdata.sparky.SparkyOptions.DELTA_IN_MEMORY_DML_ENABLED
 
   /** Counters for tests and benchmarks (shared by all in-memory DML commands). */
   def runs: java.util.concurrent.atomic.AtomicLong = InMemoryRewrite.runs

@@ -56,15 +56,23 @@ private[kafka010] object RealKafkaOptions {
   }
 
 
-  /** Semantics-preserving read defaults (cut 500 ms fetch wait and 1000 ms metadata retry stalls). */
+  /** Read defaults that change no results: no 500 ms fetch wait, short client backoffs. See also [[OffsetRetryDefaults]]. */
   val FastReadDefaults: Seq[(String, String)] = Seq(
     "kafka.fetch.max.wait.ms"        -> "10",
-    "fetchOffset.retryIntervalMs"    -> "50",
-    "fetchOffset.numRetries"         -> "10",
     "kafka.retry.backoff.ms"         -> "10",
     "kafka.retry.backoff.max.ms"     -> "100",
     "kafka.reconnect.backoff.ms"     -> "10",
     "kafka.reconnect.backoff.max.ms" -> "100"
+  )
+
+  /**
+   * How a query waits for a topic or partition leader that is not visible yet: as long as Spark's own
+   * 3 attempts, 1000 ms apart, but asking every 50 ms. The two options only make sense together, so
+   * they are set only if the caller set neither.
+   */
+  val OffsetRetryDefaults: Seq[(String, String)] = Seq(
+    "fetchOffset.retryIntervalMs" -> "50",
+    "fetchOffset.numRetries"      -> "60"
   )
 
   /** Semantics-preserving write defaults. */
@@ -104,6 +112,13 @@ private[kafka010] object RealKafkaOptions {
     addMissing(map, defaults).map(m => new CaseInsensitiveStringMap(m.asJava))
   }
 
+  /** The read defaults for a reader with these option names (any case). */
+  private def readDefaults(names: collection.Set[String]): Seq[(String, String)] = {
+    val lower = names.map(_.toLowerCase(Locale.ROOT))
+    val setsRetries = OffsetRetryDefaults.exists { case (k, _) => lower.contains(k.toLowerCase(Locale.ROOT)) }
+    if (setsRetries) FastReadDefaults else FastReadDefaults ++ OffsetRetryDefaults
+  }
+
   def writeDefaults(existing: Map[String, String], fast: Boolean, lean: Boolean): Seq[(String, String)] = {
     val lower = existing.map { case (k, v) => k.toLowerCase(Locale.ROOT) -> v }
     val fastPart = if (fast) FastWriteDefaults else Nil
@@ -116,10 +131,10 @@ private[kafka010] object RealKafkaOptions {
   }
 
   def tuneReadOptions(options: Map[String, String], conf: SQLConf): Option[Map[String, String]] =
-    if (!fastOptionsEnabled(conf)) None else addMissing(options, FastReadDefaults)
+    if (!fastOptionsEnabled(conf)) None else addMissing(options, readDefaults(options.keySet))
 
   def tuneReadOptions(options: CaseInsensitiveStringMap, conf: SQLConf): Option[CaseInsensitiveStringMap] =
-    if (!fastOptionsEnabled(conf)) None else addMissing(options, FastReadDefaults)
+    if (!fastOptionsEnabled(conf)) None else addMissing(options, readDefaults(options.keySet.asScala))
 
   def tuneWriteOptions(options: Map[String, String], conf: SQLConf): Option[Map[String, String]] = {
     val defaults = writeDefaults(options, fastOptionsEnabled(conf), leanProducerEnabled(conf))

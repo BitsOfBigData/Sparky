@@ -111,12 +111,12 @@ Switch profiles on the command line via `--sparky-profile=<stock|singleNodeConfi
 
 2026-12-14, 16-core Linux, JDK 21, Python 3.14, PySpark 4.2.0, `iceberg-spark-runtime-4.2_2.13:1.13.0-SNAPSHOT` (Apache Snapshots), warm Ivy cache. Single sequential `pytest` run per profile (no `pytest-xdist`). Total time includes ~6.5 s of JVM + Py4J boot and creating/dropping 276 Iceberg tables across all 46 tests.
 
-| Profile | Result | Pytest time | Speedup vs `stock` |
-|---|---|---:|---:|
-| `stock` (plain Spark + Iceberg) | 46 passed | 64.33 s | 1.00× |
-| `singleNodeConfig` | 46 passed | 52.42 s | 1.23× |
-| `planRewrites` | 46 passed | 36.22 s | 1.78× |
-| `patchedEngine` (`ICEBERG`) | 46 passed | 27.81 s | 2.31× |
+| Profile | Result | Pytest time | vs `stock` | vs `singleNodeConfig` |
+|---|---|---:|---:|---:|
+| `stock` (plain Spark + Iceberg) | 46 passed | 64.33 s | 1.00× | |
+| `singleNodeConfig` | 46 passed | 52.42 s | 1.23× | 1.00× |
+| `planRewrites` | 46 passed | 36.22 s | 1.78× | 1.45× |
+| `patchedEngine` (`ICEBERG`) | 46 passed | 27.81 s | 2.31× | 1.88× |
 
 Every `MERGE INTO`, `UPDATE`, `DELETE`, and `APPEND` runs through `InMemoryIcebergDml` with zero fallbacks; `PyLocalRelationBridge` removes `PythonRDD` overhead from `createDataFrame` test fixtures, and `IcebergSupport` mirrors catalog tuning onto the named `local` catalog.
 

@@ -17,4 +17,5 @@ jobs:
           REPO: ${{ github.repository }}
           MESSAGE: >-
             Thank you! This repository is a read-only mirror and does not accept pull requests
-            (see CONTRIBUTING.md). Bug reports are welcome as issues.
+            (see CONTRIBUTING.md). Please open an issue instead: bugs, ideas and proposed
+            solutions are welcome there.

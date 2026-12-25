@@ -1,6 +1,6 @@
 ThisBuild / organization := "com.bitsofbigdata"
 // Releases set SPARKY_VERSION (CI, from the release branch release/<version>).
-ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.2.0-SNAPSHOT")
+ThisBuild / version      := sys.env.getOrElse("SPARKY_VERSION", "0.3.0-SNAPSHOT")
 // Jar-only classpaths: class-data-sharing (AppCDS) archives cannot include classes from directories.
 ThisBuild / exportJars   := true
 
@@ -117,7 +117,7 @@ lazy val commonSettings = Seq(
 ThisBuild / homepage := Some(url("https://sparky.bitsofbigdata.com"))
 ThisBuild / description := "Fast Apache Spark, Delta Lake and Iceberg for tests"
 ThisBuild / pomIncludeRepository := { _ => false }
-ThisBuild / licenses := Seq("FSL-1.1-ALv2" -> url("https://fsl.software/FSL-1.1-ALv2.template.md"))
+ThisBuild / licenses := Seq("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0.txt"))
 ThisBuild / developers := List(
   Developer("kwojcik", "Kamil Wójcik", "kwojcik@bitsofbigdata.com", url("https://bitsofbigdata.com")))
 ThisBuild / scmInfo := Some(ScmInfo(
@@ -130,7 +130,17 @@ Global / pgpPassphrase := sys.env.get("PGP_PASSPHRASE").map(_.toCharArray)
 
 /** The published modules: the Spark line in the artifactId (sbt adds the Scala suffix). */
 lazy val publishedModule = Seq(
-  moduleName := s"${name.value}-spark_$sparkLine"
+  moduleName := s"${name.value}-spark_$sparkLine",
+  // Iceberg has only a SNAPSHOT for Spark 4.2, and Maven Central refuses POMs that name one. It is a
+  // Provided/Test dependency, so users add it themselves anyway; checked before every release.
+  pomPostProcess := { (pom: scala.xml.Node) =>
+    new scala.xml.transform.RuleTransformer(new scala.xml.transform.RewriteRule {
+      override def transform(n: scala.xml.Node): Seq[scala.xml.Node] =
+        if (n.label == "dependency" && (n \ "version").text.endsWith("-SNAPSHOT") &&
+            (n \ "groupId").text != "com.bitsofbigdata") Nil
+        else n
+    }).transform(pom).head
+  }
 )
 
 /** Runs the named suites each in a JVM of their own, all others together in one more JVM. */
@@ -237,9 +247,72 @@ lazy val sparkyAll = (project in file("sparky-all"))
     isolatedSuites("AutoDetectSpec")
   )
 
+// Our own checks (not published): conformance corpus (Spark golden SQL, operators, Delta API,
+// ACID, streaming, budgets), the IoT end-to-end pipeline, benchmarks. Every test runs once per
+// profile, each profile in its own forked JVM (one SparkContext per JVM):
+//   SPARKY_PROFILES   = singleNodeConfig,planRewrites,patchedEngine (default; `stock` is allowed too)
+//   SPARKY_COMPONENTS = DELTA_LAKE (default; empty cancels the Delta tests)
+//   SPARKY_STORAGE    = local (default) | s3 (Garage in testcontainers, needs Docker)
+//   SPARKY_GOLDEN     = smoke (default) | all | <comma-separated golden file prefixes>
+// Benchmarks: sbt "sparkyVerify/Test/runMain com.bitsofbigdata.sparky.verify.bench.BenchRunner"
+lazy val verifyProfiles   = sys.env.getOrElse("SPARKY_PROFILES", "singleNodeConfig,planRewrites,patchedEngine")
+lazy val verifyComponents = sys.env.getOrElse("SPARKY_COMPONENTS", "DELTA_LAKE")
+
+lazy val sparkyVerify = (project in file("sparky-verify"))
+  .dependsOn(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyTestkit)
+  .settings(
+    commonSettings,
+    name := "sparky-verify",
+    publish / skip := true,
+    libraryDependencies ++= Seq(
+      sparkSql,
+      delta,
+      iceberg,
+      hadoopAws,
+      testcontainers,
+      // sql-tests/inputs/** golden files, test-data/** and TPCDSSchema
+      (sparkSql % Test).classifier("tests").intransitive()
+    ),
+    Test / javaOptions ++= Seq(
+      s"-Dsparky.components=$verifyComponents",
+      s"-Dsparky.storage=${sys.env.getOrElse("SPARKY_STORAGE", "local")}",
+      s"-Dsparky.golden=${sys.env.getOrElse("SPARKY_GOLDEN", "smoke")}",
+      "-Dsparky.report=" + (target.value / "reports").getAbsolutePath
+    ),
+    // SPARKY_TEST_HEAP: smaller heap for CI, where sbt and this JVM share the container's memory limit.
+    Test / javaOptions ~= (_.map(o =>
+      if (o.startsWith("-Xmx")) "-Xmx" + sys.env.getOrElse("SPARKY_TEST_HEAP", "4g") else o)),
+    Test / testGrouping := {
+      val tests = (Test / definedTests).value
+      val fork  = (Test / forkOptions).value
+      val opts  = (Test / javaOptions).value
+      // One SparkContext per JVM, and each area has its own session: conformance (plain Spark),
+      // conformance.delta (Delta wired in), conformance.iceberg (Iceberg wired in), e2e (testkit session).
+      def area(name: String) =
+        if (name.contains(".verify.conformance.delta.")) "conformance-delta"
+        else if (name.contains(".verify.conformance.iceberg.")) "conformance-iceberg"
+        else if (name.contains(".verify.e2e.")) "e2e"
+        else "conformance"
+      val byArea = tests.groupBy(t => area(t.name)).toSeq.sortBy(_._1)
+      val requested = verifyProfiles.split(',').map(_.trim).filter(_.nonEmpty).toSeq.distinct
+      for {
+        profile        <- requested
+        (name, inArea) <- byArea
+      } yield {
+        val areaOpts =
+          if (name == "conformance-iceberg") opts.filterNot(_.startsWith("-Dsparky.components=")) :+ "-Dsparky.components=ICEBERG"
+          else opts
+        val selected = if (sys.env.get("SPARKY_REPEAT_STOCK").contains("true")) profile else requested.mkString(",")
+        Tests.Group(s"$profile-$name", inArea,
+          Tests.SubProcess(fork.withRunJVMOptions((areaOpts ++ Seq(s"-Dsparky.profile=$profile", s"-Dsparky.verifyProfiles=$selected")).toVector)))
+      }
+    }
+  )
+
 
 lazy val root = (project in file("."))
   .aggregate(sparkyCore, sparkyDeltaLake, sparkyIceberg, sparkyKafka, sparkyTestkit, sparkyAll)
+  .aggregate(sparkyVerify)
   .settings(
     name := "sparky",
     publish / skip := true,

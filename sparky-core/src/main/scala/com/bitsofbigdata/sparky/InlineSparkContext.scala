@@ -6,7 +6,7 @@ import scala.reflect.ClassTag
 
 import org.apache.spark.{SparkConf, TaskContext}
 import org.apache.spark.rdd.RDD
-import org.apache.spark.scheduler.{InlineJobRunner, InlineSparkContextBase}
+import org.apache.spark.scheduler.{InlineJobRunner, InlineSparkContextBase, UserCode}
 
 /**
  * A SparkContext that runs result jobs inline on the calling thread when their lineage has no
@@ -23,6 +23,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
 
   private val defaultInline = config.getBoolean(SparkyConf.InlineEnabled, defaultValue = true)
   private val defaultStrict = config.getBoolean(SparkyConf.Strict, defaultValue = false)
+  private val defaultCopy   = config.getBoolean(SparkyConf.InlineCopyClosures, defaultValue = true)
   private val fallbacks = new AtomicLong()
 
   /** Jobs that could not run inline (shuffle in the lineage, barrier) and went to the DAGScheduler. */
@@ -30,6 +31,10 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
 
   override protected def inlineEnabled: Boolean =
     Option(getLocalProperty(SparkyConf.InlineEnabled)).map(_.toBoolean).getOrElse(defaultInline)
+
+  /** Spark's own closures do not change driver-side objects, so only jobs with user functions pay for copies. */
+  private def copyClosures(rdd: RDD[_], func: AnyRef): Boolean =
+    Option(getLocalProperty(SparkyConf.InlineCopyClosures)).map(_.toBoolean).getOrElse(defaultCopy) && UserCode.isIn(rdd, func)
 
   private def strictEnabled: Boolean =
     Option(getLocalProperty(SparkyConf.Strict)).map(_.toBoolean).getOrElse(defaultStrict)
@@ -42,7 +47,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
     if (isStopped) throw new IllegalStateException("SparkContext has been shutdown")
     val enabled = inlineEnabled
     if (enabled && InlineJobRunner.canRunInline(rdd)) {
-      InlineJobRunner.runJob(this, rdd, func, partitions, resultHandler)
+      InlineJobRunner.runJob(this, rdd, func, partitions, resultHandler, copyClosures(rdd, func))
     } else {
       if (enabled) {
         fallbacks.incrementAndGet()
@@ -64,7 +69,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
     if (inlineEnabled && InlineJobRunner.canRunInline(rdd)) {
       val results = new Array[U](partitions.size)
       InlineJobRunner.runJob(this, rdd, (_: TaskContext, it: Iterator[T]) => func(it), partitions,
-        (index: Int, res: U) => results(index) = res)
+        (index: Int, res: U) => results(index) = res, copyClosures(rdd, func))
       results
     } else {
       super.runJob(rdd, func, partitions)

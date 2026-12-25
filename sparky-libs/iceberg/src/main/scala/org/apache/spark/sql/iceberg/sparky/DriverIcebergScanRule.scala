@@ -99,8 +99,8 @@ class DriverIcebergScanRule(session: SparkSession) extends Rule[LogicalPlan] wit
 
 @com.bitsofbigdata.sparky.InternalApi
 object DriverIcebergScanRule {
-  val Enabled  = "spark.sparky.iceberg.driverState.enabled"
-  val MaxBytes = "spark.sparky.iceberg.driverState.maxBytes"
+  val Enabled  = com.bitsofbigdata.sparky.SparkyOptions.ICEBERG_DRIVER_STATE_ENABLED
+  val MaxBytes = com.bitsofbigdata.sparky.SparkyOptions.ICEBERG_DRIVER_STATE_MAX_BYTES
   val DefaultMaxBytes: Long = 4L * 1024 * 1024
 
   def enabled(session: SparkSession): Boolean =

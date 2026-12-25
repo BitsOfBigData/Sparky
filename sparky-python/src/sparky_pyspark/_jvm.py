@@ -8,8 +8,8 @@ import sys
 from typing import Dict, Iterable, List, Optional
 
 from pyspark import SparkConf
-from pyspark.core.context import SparkContext
 
+from ._compat import SparkContext
 from ._jars import core_jar, extension_jars
 
 

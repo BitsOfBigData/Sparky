@@ -25,8 +25,8 @@ import org.apache.spark.sql.sparky.SparkSessionCompat
 /** Shared configuration, counters, and fallback guard for in-memory Iceberg DML and writes. */
 @com.bitsofbigdata.sparky.InternalApi
 object InMemoryIcebergDml {
-  val Enabled  = "spark.sparky.iceberg.inMemoryDml.enabled"
-  val MaxBytes = "spark.sparky.iceberg.inMemoryDml.maxBytes"
+  val Enabled  = com.bitsofbigdata.sparky.SparkyOptions.ICEBERG_IN_MEMORY_DML_ENABLED
+  val MaxBytes = com.bitsofbigdata.sparky.SparkyOptions.ICEBERG_IN_MEMORY_DML_MAX_BYTES
   val DefaultMaxBytes: Long = 4L * 1024 * 1024
 
   val runs: AtomicLong      = new AtomicLong(0)

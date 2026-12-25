@@ -108,7 +108,7 @@ Each column compares the same 120 tests with a 6 GiB JVM heap limit and Spark on
 
 ### Concurrent fixtures vs stock Spark
 
-These additional fixture runs use the same concurrent stock baseline. Speedups use stock Spark as the baseline.
+These additional fixture runs use the same concurrent stock baseline. Speedups use stock Spark as the baseline. `singleNodeConfig`, which is mostly plain Spark settings, was not measured in these runs.
 
 | Fixture | Profile | 120 cases | vs Spark |
 | --- | --- | ---: | ---: |
