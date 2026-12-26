@@ -24,6 +24,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
   private val defaultInline = config.getBoolean(SparkyConf.InlineEnabled, defaultValue = true)
   private val defaultStrict = config.getBoolean(SparkyConf.Strict, defaultValue = false)
   private val defaultCopy   = config.getBoolean(SparkyConf.InlineCopyClosures, defaultValue = true)
+  private val confInMemory  = config.getBoolean(SparkyOptions.INLINE_COPY_CONF_IN_MEMORY, defaultValue = true)
   private val fallbacks = new AtomicLong()
 
   /** Jobs that could not run inline (shuffle in the lineage, barrier) and went to the DAGScheduler. */
@@ -47,7 +48,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
     if (isStopped) throw new IllegalStateException("SparkContext has been shutdown")
     val enabled = inlineEnabled
     if (enabled && InlineJobRunner.canRunInline(rdd)) {
-      InlineJobRunner.runJob(this, rdd, func, partitions, resultHandler, copyClosures(rdd, func))
+      InlineJobRunner.runJob(this, rdd, func, partitions, resultHandler, copyClosures(rdd, func), confInMemory)
     } else {
       if (enabled) {
         fallbacks.incrementAndGet()
@@ -69,7 +70,7 @@ class InlineSparkContext(config: SparkConf) extends InlineSparkContextBase(confi
     if (inlineEnabled && InlineJobRunner.canRunInline(rdd)) {
       val results = new Array[U](partitions.size)
       InlineJobRunner.runJob(this, rdd, (_: TaskContext, it: Iterator[T]) => func(it), partitions,
-        (index: Int, res: U) => results(index) = res, copyClosures(rdd, func))
+        (index: Int, res: U) => results(index) = res, copyClosures(rdd, func), confInMemory)
       results
     } else {
       super.runJob(rdd, func, partitions)

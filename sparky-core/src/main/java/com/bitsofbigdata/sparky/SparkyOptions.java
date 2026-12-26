@@ -30,6 +30,24 @@ public final class SparkyOptions {
    */
   public static final String INLINE_COPY_CLOSURES = "spark.sparky.inline.copyClosures";
 
+  /**
+   * With {@link #INLINE_COPY_CLOSURES}, copy Hadoop configurations in memory instead of through their slow
+   * serialized form. Every task still gets its own. Set it before the session starts. Default {@code true}.
+   */
+  public static final String INLINE_COPY_CONF_IN_MEMORY = "spark.sparky.inline.copyConfInMemory.enabled";
+
+  /**
+   * {@code patchedEngine}: share the Hadoop configuration of file reads with the tasks instead of serializing it.
+   * Set it before the session starts. Default {@code true}.
+   */
+  public static final String CONF_BROADCAST_BY_REFERENCE = "spark.sparky.confBroadcast.byReference.enabled";
+
+  /**
+   * {@code patchedEngine}: do not run Spark's closure cleaner on Spark's own functions. Yours are cleaned as usual.
+   * Set it before the session starts. Default {@code true}.
+   */
+  public static final String TRUST_SPARK_CLOSURES = "spark.sparky.trustSparkClosures.enabled";
+
   /** Turn small PySpark {@code createDataFrame} inputs into local relations. On in {@code planRewrites} and above. */
   public static final String PYTHON_LOCAL_RELATION_ENABLED = "spark.sparky.python.localRelation.enabled";
 

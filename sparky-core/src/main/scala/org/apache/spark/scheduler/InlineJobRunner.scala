@@ -10,6 +10,7 @@ import scala.collection.mutable
 import com.bitsofbigdata.sparky.internal.JavaCompat._
 import scala.util.control.NonFatal
 
+import org.apache.hadoop.conf.Configuration
 import org.apache.spark.{Dependency, ShuffleDependency, SparkContext, SparkEnv, SparkException, SparkThrowable, SparkThrowableHelper, TaskContext, TaskContextImpl}
 import org.apache.spark.executor.TaskMetrics
 import org.apache.spark.memory.{MemoryMode, TaskMemoryManager}
@@ -17,7 +18,7 @@ import org.apache.spark.rdd.{InputFileBlockHolder, RDD}
 import org.apache.spark.serializer.SerializationDebugger
 import org.apache.spark.sql.execution.UnsafeExternalRowSorter
 import org.apache.spark.sql.internal.SQLConf
-import org.apache.spark.util.{AccumulatorContext, AccumulatorV2, Utils}
+import org.apache.spark.util.{AccumulatorContext, AccumulatorV2, SerializableConfiguration, Utils}
 
 /** Posted on the listener bus for every job Sparky ran inline (no SparkListenerJobStart/End for them). */
 @com.bitsofbigdata.sparky.InternalApi
@@ -73,10 +74,11 @@ object InlineJobRunner {
       func: (TaskContext, Iterator[T]) => U,
       partitions: Seq[Int],
       resultHandler: (Int, U) => Unit,
-      copyClosures: Boolean = false): Unit = {
+      copyClosures: Boolean = false,
+      copyConfInMemory: Boolean = true): Unit = {
     val env = SparkEnv.get
     // Once per job, before anything runs; deserialized once per task, as the DAGScheduler does it.
-    val task = if (copyClosures) serialize(rdd, func) else null
+    val task = if (copyClosures) serialize(rdd, func, copyConfInMemory) else null
     val dag = sc.dagScheduler
     val jobId = dag.nextJobId.getAndIncrement()
     val stageId = InlineStageIds.next(dag)
@@ -105,23 +107,44 @@ object InlineJobRunner {
   /**
    * As `closureSerializer` does it, but aware of what inline tasks without copies leave in the driver's
    * objects: sorters in `SortExec` (not serializable, every task creates its own) and the `SQLConf` of
-   * `SQLExecutionRDD` (serialized without its settings).
+   * `SQLExecutionRDD` (serialized without its settings). With `confInMemory`, Hadoop configurations are
+   * copied now and once more per task: their serialized form compresses each of about 1,000 entries.
    */
-  private def serialize(rdd: RDD[_], func: AnyRef): ByteBuffer = {
+  private def serialize(rdd: RDD[_], func: AnyRef, confInMemory: Boolean): SerializedTask = {
     val task = (rdd, func)
+    val confs = mutable.ArrayBuffer.empty[Configuration]
     val bytes = new ByteArrayOutputStream()
     val out = new ObjectOutputStream(bytes) {
       enableReplaceObject(true)
       override def replaceObject(o: AnyRef): AnyRef = o match {
         case _: UnsafeExternalRowSorter => null
         case conf: SQLConf              => new ConfCopy(conf.getAllConfs.toArray)
+        case c: SerializableConfiguration if confInMemory && c.value != null =>
+          confs += new Configuration(c.value)
+          new HadoopConfRef(confs.size - 1)
         case _                          => o
       }
     }
     try { out.writeObject(task); out.close() }
     catch { case e: NotSerializableException =>
       throw new SparkException("Task not serializable", SerializationDebugger.improveException(task, e)) }
-    ByteBuffer.wrap(bytes.toByteArray)
+    new SerializedTask(ByteBuffer.wrap(bytes.toByteArray), confs.toArray)
+  }
+
+  /** A task's bytes and the Hadoop configurations they refer to by position. */
+  private final class SerializedTask(bytes: ByteBuffer, confs: Array[Configuration]) {
+    def copy[T](env: SparkEnv): T = {
+      val outer = currentConfs.get()
+      currentConfs.set(confs)
+      try env.closureSerializer.newInstance().deserialize[Any](bytes.duplicate(), Utils.getContextOrSparkClassLoader).asInstanceOf[T]
+      finally currentConfs.set(outer)
+    }
+  }
+
+  private val currentConfs = new ThreadLocal[Array[Configuration]]
+
+  private final class HadoopConfRef(index: Int) extends Serializable {
+    private def readResolve(): AnyRef = new SerializableConfiguration(new Configuration(InlineJobRunner.currentConfs.get()(index)))
   }
 
   private final class ConfCopy(settings: Array[(String, String)]) extends Serializable {
@@ -155,7 +178,7 @@ object InlineJobRunner {
       env: SparkEnv,
       rdd: RDD[T],
       func: (TaskContext, Iterator[T]) => U,
-      task: ByteBuffer,
+      task: SerializedTask,
       partition: Int,
       jobId: Int,
       stageId: Int,
@@ -187,8 +210,7 @@ object InlineJobRunner {
           r
         } else {
           // Accumulators register themselves with the TaskContext when they are deserialized.
-          val (taskRdd, taskFunc) = env.closureSerializer.newInstance()
-            .deserialize[(RDD[T], (TaskContext, Iterator[T]) => U)](task.duplicate(), Utils.getContextOrSparkClassLoader)
+          val (taskRdd, taskFunc) = task.copy[(RDD[T], (TaskContext, Iterator[T]) => U)](env)
           val r = taskFunc(context, taskRdd.iterator(split, context))
           context.markTaskCompleted(None)
           mergeAccumulators(context, failed = false)

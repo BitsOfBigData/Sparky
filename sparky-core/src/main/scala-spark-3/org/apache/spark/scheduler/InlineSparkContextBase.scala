@@ -1,18 +1,12 @@
 package org.apache.spark.scheduler
 
-import org.apache.spark.{SparkConf, SparkContext}
+import org.apache.spark.SparkConf
 
 /**
  * Base of `InlineSparkContext` for Spark 3.5 (1-arg cancelJobGroup / cancelJobsWithTag).
  */
 @com.bitsofbigdata.sparky.InternalApi
-abstract class InlineSparkContextBase(config: SparkConf) extends SparkContext(config) {
-
-  /** Whether jobs started from the current thread run inline. */
-  protected def inlineEnabled: Boolean
-
-  override private[spark] def clean[F <: AnyRef](f: F, checkSerializable: Boolean = true): F =
-    super.clean(f, checkSerializable && !inlineEnabled)
+abstract class InlineSparkContextBase(config: SparkConf) extends LeanSparkContext(config) {
 
   override def cancelJobGroup(groupId: String): Unit = {
     InlineJobRunner.cancelJobGroup(groupId, s"part of cancelled job group $groupId")
