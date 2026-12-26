@@ -106,9 +106,21 @@ Stock Spark ran the same 120 tests in **19 min 41 s sequentially** and **14 min 
 
 Each column compares the same 120 tests with a 6 GiB JVM heap limit and Spark on `local[*]`. Only `IOT_HUB_PARALLEL` changed within each pair. All six runs completed 173 streaming batches. In the Sparky runs, before the first batch finished, 31 streams had started in each concurrent run and one in each sequential run.
 
+### Beyond manual tuning, on 4 threads
+
+Measured on 2026-12-26 with a development version of Sparky 0.3.0 on a small machine: Intel i5-5250U (2015, 2 cores, 4 threads), 15 GB RAM, Linux, JDK 21, Spark 4.2.0, 4 GiB heap. Every run is a fresh JVM with its own native Kafka container; all 120 tests passed in all runs. ScalaTest ran the tests on 4 threads, Spark on `local[*]`.
+
+| Profile | Median | Three runs | vs `singleNodeConfig` |
+| --- | ---: | --- | ---: |
+| `singleNodeConfig` | 7 min 11 s | 7:02, 7:11, 7:15 | 1.00× |
+| `planRewrites` (default) | 6 min 24 s | 6:17, 6:24, 6:36 | 1.12× |
+| `patchedEngine` | **2 min 13 s** | 2:09, 2:13, 2:16 | **3.24×** |
+
+`singleNodeConfig` is mostly plain Spark settings, which you can set without Sparky, so this is what Sparky adds beyond tuning. Stock Spark was not measured on this machine. Do not compare these times with the ones from the 16-thread machine.
+
 ### Concurrent fixtures vs stock Spark
 
-These additional fixture runs use the same concurrent stock baseline. Speedups use stock Spark as the baseline. `singleNodeConfig`, which is mostly plain Spark settings, was not measured in these runs.
+These additional fixture runs use the same concurrent stock baseline. Speedups use stock Spark as the baseline. `singleNodeConfig` was not measured in these runs; see [the comparison on 4 threads](#beyond-manual-tuning-on-4-threads).
 
 | Fixture | Profile | 120 cases | vs Spark |
 | --- | --- | ---: | ---: |
