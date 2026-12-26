@@ -16,6 +16,7 @@ machine and day:
 
 | test suite | stock Spark | `singleNodeConfig` (settings) | `planRewrites` (default) | `patchedEngine` |
 |---|---:|---:|---:|---:|
+| Delta Lake and Kafka streaming, 120 concurrent tests | 860 s | 65 s | 63 s | **25.2 s**: 34.1× stock, 2.6× settings |
 | Delta Lake streaming, 46 tests | 647 s | 146 s | 80 s | **45 s**: 14.4× stock, 3.2× settings |
 | Iceberg lakehouse, 22 tests | 40.5 s | 25.2 s | 23.7 s | **15.3 s**: 2.6× stock, 1.6× settings |
 | Iceberg warehouse, 46 tests | 64.3 s | 52.4 s | 36.2 s | **27.8 s**: 2.3× stock, 1.9× settings |
